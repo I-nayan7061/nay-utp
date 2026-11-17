@@ -1,86 +1,257 @@
 # NAY UTP — Unified Threat Intelligence & Incident Response Platform
 
-A cybersecurity intelligence platform that integrates fragmented security data, automates correlation across multi-source telemetry, and orchestrates incident response workflows.
+<div align="center">
 
-Developed by **MIT School of Computing, MIT-ADT University · Group TY-CS-118**.
+![Platform Status](https://img.shields.io/badge/status-active-success?style=for-the-badge)
+![Node Version](https://img.shields.io/badge/node-%3E%3D18.0.0-blue?style=for-the-badge&logo=node.js)
+![Architecture](https://img.shields.io/badge/architecture-zero--dependency-brightgreen?style=for-the-badge)
+![Security](https://img.shields.io/badge/security-SHA--256%20RBAC-critical?style=for-the-badge)
+![Deployment](https://img.shields.io/badge/deploy-Render%20Ready-46e3b7?style=for-the-badge&logo=render)
+![Institution](https://img.shields.io/badge/MIT--ADT-School%20of%20Computing-red?style=for-the-badge)
 
----
+<p align="center">
+  <strong>A resilient, centralized cybersecurity platform designed to integrate fragmented security data, automate multi-source threat correlation, and orchestrate immediate incident response workflows across enterprise digital assets.</strong>
+</p>
 
-## 🚀 Deploying to Render (render.com)
+[Live Demo](#-deploying-to-render-rendercom) • [Key Capabilities](#-six-integrated-security-modules) • [System Architecture](#-system-architecture--data-flow) • [Quick Start](#-running-locally) • [Demo Credentials](#-pre-configured-demo-credentials) • [Team](#-project-team--academic-credits)
 
-This repository is pre-configured for **zero-configuration deployment** to Render using the included [`render.yaml`](render.yaml) blueprint.
-
-### Option 1: Automatic Blueprint Deploy (Recommended)
-
-1. Push this repository to **GitHub** or **GitLab**.
-2. Log into your [Render Dashboard](https://dashboard.render.com).
-3. Click **New +** > **Blueprint**.
-4. Select your connected repository.
-5. Render will automatically detect [`render.yaml`](render.yaml) and configure:
-   - **Service Type:** Web Service (Node.js)
-   - **Build Command:** `npm install`
-   - **Start Command:** `npm start`
-   - **Health Check Path:** `/healthz`
-6. Click **Apply**. Your app will build and go live on an `onrender.com` URL within 1–2 minutes!
+</div>
 
 ---
 
-### Option 2: Manual Web Service Setup
+## 📌 Executive Summary
 
-If you prefer to configure manually on Render without Blueprint:
+Modern Security Operations Centers (SOCs) are overwhelmed by siloed security monitoring tools, excessive alert fatigue, delayed threat detection, and cumbersome manual incident response procedures. 
 
-1. In Render Dashboard, click **New +** > **Web Service**.
-2. Connect your GitHub repository.
-3. Configure the following settings:
-   - **Name:** `nay-utp` (or your preferred name)
-   - **Runtime:** `Node`
-   - **Build Command:** `npm install`
-   - **Start Command:** `npm start`
-   - **Plan:** `Free`
-4. Under **Advanced**:
-   - **Health Check Path:** `/healthz`
-5. Click **Create Web Service**.
+**NAY UTP** (Unified Threat Platform) is an end-to-end, zero-dependency cybersecurity intelligence platform built to bridge the gap between detection and remediation. It centralizes threat telemetry from distributed enterprise assets, evaluates IOCs (Indicators of Compromise) and CVEs in real time, applies heuristic correlation to reconstruct multi-stage attack chains, and provides automated containment orchestration through a cyber-defense dashboard.
+
+---
+
+## 🎯 The Problem & Our Solution
+
+### The Challenge
+- **Fragmented Security Telemetry:** Security teams monitor distinct dashboards for firewalls, endpoints, cloud workloads, and identity providers, losing global visibility.
+- **Delayed Threat Detection:** Manual triage of high-volume alerts leads to extended Mean Time to Detect (MTTD).
+- **Uncoordinated Incident Response:** Lack of automated containment workflows delays Mean Time to Respond (MTTR), allowing lateral movement by attackers.
+- **Inconsistent Security Posture:** Disconnected asset inventories make it difficult to determine asset criticality and associated threat exposure.
+
+### The NAY UTP Solution
+- **Unified Data Fabric:** Consolidates raw telemetry, network feeds, and endpoint logs into a normalized intelligence layer.
+- **Real-Time Detection Engine:** Dynamic anomaly scoring and customizable, rule-based detection logic executed in real time.
+- **Automated Correlation Engine:** Graph-based temporal correlation identifying multi-asset coordinated attacks and attack chains (3+ correlated events within a 1-hour window).
+- **Incident Response Orchestration:** One-click active response capabilities (Host Isolation, Malicious IP Blocking, Token Revocation, Artifact Quarantine).
+- **Adaptive Asset Risk Scoring:** Live risk scoring based on vulnerability metrics and active threat associations.
+
+---
+
+## 🛡️ Six Integrated Security Modules
+
+NAY UTP provides a modular SOC workspace with 6 core functional modules:
+
+| # | Module | Core Functionality | Key Metrics / Capabilities |
+|---|---|---|---|
+| **1** | **Executive Overview** | Real-time SOC command dashboard | Active threat counter, Critical incident tracker, Monitored asset count, MTTD/MTTR analytics, and historical threat trend graphs. |
+| **2** | **Threat Intelligence Feed** | Global threat stream & vulnerability tracking | Real-time IOC ingestion (IPs, hashes, domains), CVE mappings, actor attribution, confidence scoring, and threat classification (Ransomware, APT, Zero-Day). |
+| **3** | **Detection Engine** | Anomaly detection & rule governance | Dynamic anomaly evaluation, customizable security detection rules (thresholds, patterns, severity flags), and categorized detection timelines. |
+| **4** | **Correlation Engine** | Attack chain reconstruction | Multi-source event correlation, temporal event scatter timeline across assets, and automated detection of multi-stage attack vectors. |
+| **5** | **Incident Management** | Full incident lifecycle management (CRUD) | SLA tracking, incident severity classification (Critical, High, Medium, Low), investigator assignments, audit logs, and response orchestration playbooks. |
+| **6** | **Asset Visibility** | Enterprise attack surface inventory | Device discovery, categorization (Endpoints, Servers, Cloud Instances, Gateways, Databases), OS tracking, and dynamic risk scoring based on active incident links. |
+
+---
+
+## 🏗️ System Architecture & Data Flow
+
+NAY UTP adopts a decoupled, event-driven data flow that processes events from initial ingestion to defensive orchestration:
+
+```
+┌────────────────────────────────────────────────────────────────────────┐
+│                        DATA INGESTION LAYER                            │
+│     Syslog · Network Flow · Cloud Telemetry · Endpoint Logs · IOCs    │
+└───────────────────────────────────┬────────────────────────────────────┘
+                                    │
+                                    ▼
+┌────────────────────────────────────────────────────────────────────────┐
+│                     NORMALIZED DATA FABRIC LAYER                       │
+│    Data Validation · JSON Normalization · Indexed Client Storage       │
+└───────────────────────────────────┬────────────────────────────────────┘
+                                    │
+                  ┌─────────────────┴─────────────────┐
+                  ▼                                   ▼
+┌───────────────────────────────────┐   ┌────────────────────────────────┐
+│         DETECTION ENGINE          │   │       ASSET INVENTORY          │
+│   • Pattern Matching Rules        │   │   • Host & Service Discovery   │
+│   • Anomaly Scoring Algorithms    │   │   • Vulnerability Indexing     │
+│   • Threshold Crossings           │   │   • Dynamic Asset Risk Scoring │
+└─────────────────┬─────────────────┘   └───────────────┬────────────────┘
+                  │                                     │
+                  └─────────────────┬───────────────────┘
+                                    │
+                                    ▼
+┌────────────────────────────────────────────────────────────────────────┐
+│                   CORRELATION & ATTACK CHAIN ENGINE                    │
+│   • Temporal Window Analysis (Events within 1-Hour Windows)            │
+│   • Cross-Asset Event Correlation & Graph Linkage                      │
+│   • Multi-stage Kill Chain Synthesis                                   │
+└───────────────────────────────────┬────────────────────────────────────┘
+                                    │
+                  ┌─────────────────┴─────────────────┐
+                  ▼                                   ▼
+┌───────────────────────────────────┐   ┌────────────────────────────────┐
+│       INCIDENT MANAGEMENT         │   │     RESPONSE ORCHESTRATION     │
+│   • Severity Triaging (P1–P4)     │   │   • Host Network Isolation     │
+│   • Owner & Status Assignment     │   │   • Firewall IP Block Action   │
+│   • Audit Logging & SLA Tracking  │   │   • Token Revocation           │
+└─────────────────┬─────────────────┘   └───────────────┬────────────────┘
+                  │                                     │
+                  └─────────────────┬───────────────────┘
+                                    │
+                                    ▼
+┌────────────────────────────────────────────────────────────────────────┐
+│             UNIFIED DASHBOARD & ROLE-BASED INTERFACE (RBAC)            │
+│     Executive Overview · Analyst Workbench · Admin Governance (CISO)    │
+└────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 🔒 Security Architecture & RBAC
+
+NAY UTP integrates enterprise-grade client-side security controls:
+
+- **Cryptographic Security:** Passwords hashed using standard **Web Crypto API SHA-256** with unique salts.
+- **Brute-Force Rate Limiting:** Enforces automatic account lockout for 30 seconds after 5 consecutive failed authentication attempts.
+- **Role-Based Access Control (RBAC):** Restricts administrative functions and sensitive actions according to authenticated role levels.
+- **Zero Third-Party Node Vulnerabilities:** Server written exclusively with Node.js built-in standard libraries (`http`, `fs`, `path`, `url`), eliminating `node_modules` attack surfaces.
+- **Hardened HTTP Headers:** Emits `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Access-Control-Allow-Origin: *`.
+
+---
+
+## 🔑 Pre-configured Demo Credentials
+
+For academic review, evaluation, and live demonstration, the platform includes 4 pre-configured enterprise personas:
+
+| Role | Name | Email Address | Password | Permissions & Scope |
+|---|---|---|---|---|
+| **SOC Analyst** | Aarav Sharma | `analyst@nayutp.com` | `Demo@1234` | Incident triage, threat analysis, detection feed review |
+| **SOC Manager** | Priya Verma | `manager@nayutp.com` | `Demo@1234` | Incident escalation, assignment, correlation monitoring |
+| **Security Admin** | Rohan Deshmukh | `admin@nayutp.com` | `Demo@1234` | Rule configuration, asset registration, system governance |
+| **CISO** | Dr. Vikram Malhotra | `ciso@nayutp.com` | `Demo@1234` | High-level risk visibility, executive audit, policy control |
+
+*(You can also create custom accounts at any time via the registration portal.)*
 
 ---
 
 ## 💻 Running Locally
 
-### Option 1: One-Click (Windows)
-Double-click `start-localhost.bat`. It will start the server and open your browser automatically.
+### Prerequisites
+- [Node.js](https://nodejs.org/) version 18.0.0 or higher.
+- Modern web browser (Chrome, Edge, Firefox, or Safari).
 
-### Option 2: Terminal
+### Method 1: One-Click Launch (Windows)
+Double-click `start-localhost.bat`. The script will start the server and open your browser automatically at `http://localhost:3000`.
+
+### Method 2: Command Line (Windows, macOS, Linux)
 ```bash
+# 1. Clone the repository
+git clone https://github.com/I-nayan7061/nay-utp.git
+cd nay-utp
+
+# 2. Start the local server
 npm start
 ```
-The server will start on [http://localhost:3000](http://localhost:3000).
+
+Open your browser and navigate to:
+```
+http://localhost:3000
+```
+
+To verify the server health check endpoint:
+```bash
+curl http://localhost:3000/healthz
+# Returns: {"status":"healthy","uptime":...}
+```
 
 ---
 
-## 🔑 Pre-configured Demo Accounts
+## 🚀 Deploying to Render (render.com)
 
-| Role | Email Address | Password |
-|---|---|---|
-| **SOC Analyst** | `analyst@nayutp.com` | `Demo@1234` |
-| **SOC Manager** | `manager@nayutp.com` | `Demo@1234` |
-| **Security Admin** | `admin@nayutp.com` | `Demo@1234` |
-| **CISO** | `ciso@nayutp.com` | `Demo@1234` |
+NAY UTP is pre-configured for **zero-configuration continuous deployment** on Render.
+
+### Option 1: Automatic Blueprint Deploy (Recommended)
+1. Fork or push this repository to GitHub: `https://github.com/I-nayan7061/nay-utp`.
+2. Open your [Render Dashboard](https://dashboard.render.com).
+3. Click **New +** → **Blueprint**.
+4. Connect your `nay-utp` repository.
+5. Render reads [`render.yaml`](render.yaml) automatically:
+   - **Environment:** `Node`
+   - **Plan:** `Free`
+   - **Health Check Path:** `/healthz`
+   - **Start Command:** `npm start`
+6. Click **Apply**. Your platform will be live on an `onrender.com` domain in under 2 minutes.
+
+### Option 2: Manual Web Service Setup
+1. In Render Dashboard, click **New +** → **Web Service**.
+2. Connect your repository.
+3. Configure:
+   - **Runtime:** `Node`
+   - **Build Command:** `npm install` *(runs instantly - no dependencies)*
+   - **Start Command:** `npm start`
+   - **Health Check Path:** `/healthz`
+4. Click **Deploy Web Service**.
 
 ---
 
-## 📁 Project Structure
+## 📁 Repository Structure
 
 ```
-├── NAY/                         # Application source
-│   ├── index.html               # Landing page & platform overview
-│   ├── login.html               # Authentication & login
-│   ├── register.html            # Account registration
-│   ├── dashboard.html           # Unified security dashboard
+nay-utp/
+├── NAY/                                 # Platform Frontend Core
+│   ├── index.html                       # High-impact landing page & overview
+│   ├── login.html                       # Secure authentication portal
+│   ├── register.html                    # User registration & organization setup
+│   ├── dashboard.html                   # Unified SOC workspace & multi-module UI
 │   └── assets/
-│       ├── css/                 # Global & page-specific styles
-│       └── js/                  # Modules (auth, incidents, correlation, etc.)
-├── server.js                    # Production Node.js server (Render-ready)
-├── render.yaml                  # Render Blueprint configuration
-├── package.json                 # Node.js project & engine specifications
-├── .gitignore                   # Git ignore rules
-└── start-localhost.bat          # Windows one-click local launcher
+│       ├── css/
+│       │   ├── global.css               # Design tokens, variables & base UI components
+│       │   ├── landing.css              # Cyber-themed landing animations & layout
+│       │   ├── auth.css                 # Login & registration authentication styles
+│       │   └── dashboard.css            # SOC dashboard, cards, modals & status styles
+│       └── js/
+│           ├── auth.js                  # SHA-256 Web Crypto authentication & lockout logic
+│           ├── dashboard.js             # Shell router, tab management & global UI events
+│           ├── overview.js              # Command overview KPIs & Chart.js visualizations
+│           ├── threat-feed.js           # Threat intelligence ingestion & filtering
+│           ├── detection.js             # Anomaly engine & custom detection rules
+│           ├── correlation.js           # Multi-asset timeline & attack chain synthesis
+│           ├── incidents.js             # Full incident lifecycle & response playbooks
+│           ├── assets-module.js         # Asset inventory & dynamic risk calculation
+│           └── settings.js              # Profile management & JSON backup export/import
+├── server.js                            # Production-hardened, zero-dependency Node HTTP server
+├── render.yaml                          # Infrastructure-as-code blueprint for Render
+├── package.json                         # Project specifications & runtime requirements
+├── .gitignore                           # Git ignore rules for media, logs, and artifacts
+├── start-localhost.bat                  # One-click Windows development launcher
+└── README.md                            # Comprehensive project documentation
 ```
+
+---
+
+## 👥 Project Team & Academic Credits
+
+Developed under the **Department of Computer Science & Engineering**, **MIT School of Computing, MIT-ADT University, Pune, India** as part of the Capstone Project (Group **TY-CS-118**).
+
+### Team Members
+- **Nayan Solanki** — *Team Lead* (Architecture, Threat Intelligence & Detection Engine)
+- **Vansh Gupta** — *Core Developer* (Incident Management & Correlation Engine)
+- **Atharva Patre** — *Core Developer* (Asset Visibility & Dashboard UI/UX Engineering)
+- **Saurav Kumar** — *Core Developer* (Authentication Security, Cryptography & Platform Integration)
+
+### Faculty Guide
+- **Prof. Vikas More** — *Faculty Guide & Academic Supervisor*  
+  Department of Computer Science & Engineering, MIT School of Computing, MIT-ADT University, Pune
+
+---
+
+## 📜 License
+
+This project is licensed under the **ISC License** — see the [package.json](package.json) file for details.
