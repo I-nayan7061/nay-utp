@@ -1,0 +1,21 @@
+{
+  "name": "nay-utp",
+  "version": "1.0.0",
+  "description": "NAY UTP - Unified Threat Intelligence & Incident Response Platform",
+  "main": "server.js",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "keywords": [
+    "cybersecurity",
+    "threat-intelligence",
+    "incident-response",
+    "mit-adt"
+  ],
+  "author": "Group TY-CS-118",
+  "license": "ISC"
+}

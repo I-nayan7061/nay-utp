@@ -1,0 +1,820 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" >
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" >
+  <title>Dashboard — NAY Unified Threat Intelligence Platform</title>
+  <meta name="robots" content="noindex, nofollow" >
+  <link rel="stylesheet" href="assets/css/global.css" >
+  <link rel="stylesheet" href="assets/css/dashboard.css" >
+  <!-- Chart.js + date adapter (CDN) -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3.0.0/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+</head>
+<body class="dash-body">
+
+<!-- ═══════════════════════════════════════════
+     SIDEBAR
+═══════════════════════════════════════════ -->
+<aside class="sidebar" id="sidebar" aria-label="Sidebar">
+
+  <div class="sidebar-toggle">
+    <button type="button" class="sidebar-toggle-btn" id="sidebar-toggle-btn" aria-label="Toggle sidebar">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
+    </button>
+  </div>
+
+  <div class="sidebar-header">
+    <div class="sidebar-logo" aria-hidden="true">NAY<br>UTP</div>
+    <div class="sidebar-brand">
+      <div class="sidebar-brand-name">NAY UTP</div>
+      <div class="sidebar-brand-sub">MIT-ADT University</div>
+    </div>
+  </div>
+
+  <nav class="sidebar-nav" aria-label="Sidebar navigation">
+    <div class="nav-section-label">MAIN</div>
+
+    <button type="button" class="nav-item" data-module="overview" data-tooltip="Overview" aria-label="Overview">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+      <span class="nav-label">Overview</span>
+    </button>
+
+    <div class="nav-section-label">INTELLIGENCE</div>
+
+    <button type="button" class="nav-item" data-module="threat-feed" data-tooltip="Threat Feed" aria-label="Threat Intelligence Feed">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+      <span class="nav-label">Threat Feed</span>
+      <span class="nav-badge" id="feed-badge">!</span>
+    </button>
+
+    <button type="button" class="nav-item" data-module="detection" data-tooltip="Detection" aria-label="Detection Engine">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <span class="nav-label">Detection Engine</span>
+    </button>
+
+    <button type="button" class="nav-item" data-module="correlation" data-tooltip="Correlation" aria-label="Correlation Engine">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+      <span class="nav-label">Correlation</span>
+    </button>
+
+    <div class="nav-section-label">OPERATIONS</div>
+
+    <button type="button" class="nav-item" data-module="incidents" data-tooltip="Incidents" aria-label="Incident Management">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+      <span class="nav-label">Incidents</span>
+    </button>
+
+    <button type="button" class="nav-item" data-module="assets" data-tooltip="Assets" aria-label="Asset Visibility">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+      <span class="nav-label">Asset Visibility</span>
+    </button>
+
+    <div class="nav-section-label">ACCOUNT</div>
+
+    <button type="button" class="nav-item" data-module="settings" data-tooltip="Settings" aria-label="Settings">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      <span class="nav-label">Settings</span>
+    </button>
+
+    <button type="button" class="nav-item mt-auto" data-action="logout" data-tooltip="Sign Out" aria-label="Sign out">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+      <span class="nav-label">Sign Out</span>
+    </button>
+  </nav>
+
+  <div class="sidebar-footer">
+    <div class="user-card">
+      <div class="user-avatar user-avatar-init">?</div>
+      <div class="user-info">
+        <div class="user-name user-name-val">Loading…</div>
+        <div class="user-role user-role-val">—</div>
+      </div>
+    </div>
+  </div>
+</aside>
+
+<!-- ═══════════════════════════════════════════
+     MAIN AREA
+═══════════════════════════════════════════ -->
+<div class="main-area">
+
+  <!-- TOPBAR -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <button type="button" class="topbar-btn" id="mobile-menu-btn" aria-label="Toggle sidebar">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+      </button>
+      <div>
+        <div class="page-title" id="page-title">Overview</div>
+        <div class="page-breadcrumb">NAY UTP / <span id="breadcrumb-section">Overview</span></div>
+      </div>
+    </div>
+
+    <div class="topbar-search" role="search" aria-label="Platform search">
+      <svg class="topbar-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+      <input type="search" id="topbar-search" placeholder="Search threats, incidents, assets…" aria-label="Search" >
+    </div>
+
+    <div class="topbar-right">
+      <!-- Notifications -->
+      <button type="button" class="topbar-btn" id="notif-btn" aria-label="Notifications" aria-haspopup="true" aria-expanded="false">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+        <span class="notif-dot" id="notif-dot" aria-hidden="true"></span>
+      </button>
+
+      <!-- User menu -->
+      <button type="button" class="topbar-user" id="user-menu-btn" aria-haspopup="true" aria-expanded="false" aria-label="User menu">
+        <span class="t-avatar user-avatar-init" aria-hidden="true">?</span>
+        <span class="t-user-info">
+          <span class="t-name user-name-val">Loading…</span>
+          <span class="t-role user-role-val">—</span>
+        </span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- STATUS BAR -->
+  <div class="status-bar" role="status" aria-label="System status">
+    <div class="status-item"><span class="dot dot-green" aria-hidden="true"></span><span>System Online</span></div>
+    <div class="status-item">Clock: <span id="status-clock">--:--:--</span></div>
+    <div class="status-item">Session: <span class="user-org-val">—</span></div>
+    <div class="status-item">Role: <span class="user-role-val capitalize">—</span></div>
+  </div>
+
+  <!-- NOTIFICATION PANEL -->
+  <div class="notif-panel" id="notif-panel" role="dialog" aria-label="Notifications" aria-modal="true">
+    <div class="notif-header">
+      <h3>Notifications</h3>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="document.getElementById('notif-panel').classList.remove('open')">✕</button>
+    </div>
+    <div class="notif-list" id="notif-list"></div>
+  </div>
+
+  <!-- USER DROPDOWN -->
+  <div class="user-dropdown" id="user-dropdown" role="menu">
+    <div class="user-dropdown-header">
+      <div class="user-dropdown-name user-name-val">Loading…</div>
+      <div class="user-dropdown-email user-email-val">—</div>
+      <div class="user-dropdown-role user-role-val">—</div>
+    </div>
+    <button type="button" class="user-dropdown-item" id="go-to-settings" role="menuitem">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      Settings &amp; Profile
+    </button>
+    <button type="button" class="user-dropdown-item danger" data-action="logout" role="menuitem">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+      Sign Out
+    </button>
+  </div>
+
+  <!-- ═══════════════════════════════════════════
+       CONTENT AREA — ALL MODULES
+  ═══════════════════════════════════════════ -->
+  <main class="content-area" id="content-area">
+
+    <!-- ── MODULE: OVERVIEW ── -->
+    <section class="module-section" id="module-overview" aria-label="Overview">
+      <div class="kpi-grid mb-5">
+        <div class="kpi-card kpi-cyan">
+          <div class="kpi-label">Active Threats</div>
+          <div class="kpi-value text-cyan" id="ov-kpi-threats">—</div>
+          <div class="kpi-sub">Last 24 hours</div>
+        </div>
+        <div class="kpi-card kpi-red">
+          <div class="kpi-label">Open Incidents</div>
+          <div class="kpi-value text-red" id="ov-kpi-incidents">—</div>
+          <div class="kpi-sub">Requiring action</div>
+        </div>
+        <div class="kpi-card kpi-green">
+          <div class="kpi-label">Assets Monitored</div>
+          <div class="kpi-value text-green" id="ov-kpi-assets">0</div>
+          <div class="kpi-sub">Registered assets</div>
+        </div>
+        <div class="kpi-card kpi-yellow">
+          <div class="kpi-label">Alerts Today</div>
+          <div class="kpi-value text-yellow" id="ov-kpi-alerts">—</div>
+          <div class="kpi-sub">Detection engine</div>
+        </div>
+      </div>
+
+      <div class="overview-grid">
+        <div class="chart-card">
+          <div class="section-hdr">
+            <div class="section-title">📈 7-Day Activity</div>
+          </div>
+          <div class="chart-h-240"><canvas id="chart-activity"></canvas></div>
+        </div>
+        <div class="chart-card">
+          <div class="section-hdr">
+            <div class="section-title">🍩 Severity Distribution</div>
+          </div>
+          <div class="chart-h-240"><canvas id="chart-severity"></canvas></div>
+        </div>
+      </div>
+
+      <div class="chart-card">
+        <div class="section-hdr">
+          <div class="section-title">🚨 Recent Incidents</div>
+          <button type="button" class="btn btn-sm btn-secondary" onclick="document.querySelector('[data-module=incidents]').click()">View All →</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th scope="col">ID</th><th scope="col">Title</th><th scope="col">Severity</th><th scope="col">Status</th><th scope="col">Created</th></tr></thead>
+            <tbody id="recent-incidents-tbody"><tr><td colspan="5" class="text-center-muted">Loading…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── MODULE: THREAT FEED ── -->
+    <section class="module-section" id="module-threat-feed" aria-label="Threat Intelligence Feed">
+      <div class="kpi-grid mb-5">
+        <div class="kpi-card kpi-cyan">
+          <div class="kpi-label">Total IOCs</div>
+          <div class="kpi-value text-cyan" id="tf-kpi-total">—</div>
+        </div>
+        <div class="kpi-card kpi-red">
+          <div class="kpi-label">Critical</div>
+          <div class="kpi-value text-red" id="tf-kpi-critical">—</div>
+        </div>
+        <div class="kpi-card kpi-yellow">
+          <div class="kpi-label">High Severity</div>
+          <div class="kpi-value text-yellow" id="tf-kpi-high">—</div>
+        </div>
+        <div class="kpi-card kpi-purple">
+          <div class="kpi-label">Feed Status</div>
+          <div class="kpi-value engine-status-row">
+            <span class="dot dot-green"></span><span class="status-pill-live">Live</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="chart-card">
+        <div class="section-hdr">
+          <div class="section-hdr-actions">
+            <div class="section-title">🛡️ Threat Intelligence Feed</div>
+            <div class="filter-row filter-row-compact">
+              <button type="button" class="filter-chip active" data-tf-filter="all">All</button>
+              <button type="button" class="filter-chip" data-tf-filter="critical">Critical</button>
+              <button type="button" class="filter-chip" data-tf-filter="high">High</button>
+              <button type="button" class="filter-chip" data-tf-filter="medium">Medium</button>
+              <button type="button" class="filter-chip" data-tf-filter="low">Low</button>
+            </div>
+          </div>
+          <div class="section-hdr-controls">
+            <div class="search-bar-module">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input type="search" id="tf-search" placeholder="Search IOC, actor, CVE…" aria-label="Search threat feed" >
+            </div>
+            <button type="button" class="btn btn-sm btn-secondary" id="tf-refresh" title="Add new threat entry">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Timestamp</th>
+                <th scope="col">Severity</th>
+                <th scope="col">Threat Type</th>
+                <th scope="col">IOC Type</th>
+                <th scope="col">Indicator</th>
+                <th scope="col">Actor</th>
+                <th scope="col">CVE</th>
+                <th scope="col">Confidence</th>
+                <th scope="col">Status</th>
+              </tr>
+            </thead>
+            <tbody id="threat-table-body"><tr><td colspan="9" class="text-center-muted-lg">Loading feed…</td></tr></tbody>
+          </table>
+        </div>
+
+        <div id="threat-pager" class="threat-pager-wrap"></div>
+      </div>
+    </section>
+
+    <!-- ── MODULE: DETECTION ENGINE ── -->
+    <section class="module-section" id="module-detection" aria-label="Detection Engine">
+      <div class="kpi-grid mb-5">
+        <div class="kpi-card kpi-cyan">
+          <div class="kpi-label">Total Detections</div>
+          <div class="kpi-value text-cyan" id="det-kpi-total">—</div>
+        </div>
+        <div class="kpi-card kpi-green">
+          <div class="kpi-label">Blocked</div>
+          <div class="kpi-value text-green" id="det-kpi-blocked">—</div>
+        </div>
+        <div class="kpi-card kpi-yellow">
+          <div class="kpi-label">False Positives</div>
+          <div class="kpi-value text-yellow" id="det-kpi-fp">—</div>
+        </div>
+        <div class="kpi-card kpi-red">
+          <div class="kpi-label">New (24h)</div>
+          <div class="kpi-value text-red" id="det-kpi-new">—</div>
+        </div>
+      </div>
+
+      <div class="detection-grid">
+        <div class="chart-card">
+          <div class="section-hdr"><div class="section-title">📊 Detections by Hour (24h)</div></div>
+          <div class="chart-h-260"><canvas id="chart-detection-timeline"></canvas></div>
+        </div>
+        <div class="chart-card flex-col-center">
+          <div class="section-hdr w-full"><div class="section-title">⚡ Anomaly Score</div></div>
+          <div class="gauge-wrap">
+            <canvas id="chart-anomaly"></canvas>
+            <div class="gauge-center">
+              <span class="gauge-val" id="anomaly-score-val">—</span>
+              <span class="gauge-sub">/100</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2col">
+        <div class="chart-card">
+          <div class="section-hdr"><div class="section-title">📦 Detections by Category</div></div>
+          <div class="chart-h-240"><canvas id="chart-categories"></canvas></div>
+        </div>
+
+        <div class="chart-card">
+          <div class="section-hdr">
+            <div class="section-title">📋 Detection Rules</div>
+          </div>
+          <div class="grid-stats-2">
+            <input class="form-input" type="text" id="rule-name-input" placeholder="Rule name" aria-label="Rule name" >
+            <input class="form-input" type="text" id="rule-cond-input" placeholder="Condition (e.g. port:4444)" aria-label="Rule condition" >
+            <select class="form-input form-select" id="rule-sev-select" aria-label="Rule severity">
+              <option value="critical">Critical</option>
+              <option value="high">High</option>
+              <option value="medium" selected>Medium</option>
+              <option value="low">Low</option>
+            </select>
+            <button type="button" class="btn btn-primary btn-sm" id="add-rule-btn">+ Add Rule</button>
+          </div>
+          <div class="scroll-y-240" id="rules-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── MODULE: CORRELATION ENGINE ── -->
+    <section class="module-section" id="module-correlation" aria-label="Correlation Engine">
+      <div class="kpi-grid mb-5">
+        <div class="kpi-card kpi-purple">
+          <div class="kpi-label">Attack Chains</div>
+          <div class="kpi-value text-purple" id="corr-kpi-chains">0</div>
+        </div>
+        <div class="kpi-card kpi-cyan">
+          <div class="kpi-label">Total Events</div>
+          <div class="kpi-value text-cyan" id="corr-kpi-events">0</div>
+        </div>
+        <div class="kpi-card kpi-yellow">
+          <div class="kpi-label">Correlation Window</div>
+          <div class="kpi-value kpi-window-val">1 Hour</div>
+        </div>
+        <div class="kpi-card kpi-green">
+          <div class="kpi-label">Engine Status</div>
+          <div class="engine-status-row">
+            <span class="dot dot-green"></span>
+            <span class="status-pill-live">Active</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="correlation-grid">
+        <div class="chart-card">
+          <div class="section-hdr">
+            <div class="section-title">🔗 Event Correlation Timeline</div>
+            <span class="text-muted">Sourced from your incidents</span>
+          </div>
+          <div class="chart-h-340"><canvas id="chart-correlation"></canvas></div>
+          <div class="chart-sub-note">
+            ▲ Purple triangles = detected attack chains (3+ incidents within 1 hour)
+          </div>
+        </div>
+
+        <div class="chart-card scroll-y-440">
+          <div class="section-hdr"><div class="section-title">⛓️ Attack Chains</div></div>
+          <div id="chain-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── MODULE: INCIDENTS ── -->
+    <section class="module-section" id="module-incidents" aria-label="Incident Management">
+      <div class="kpi-grid mb-5">
+        <div class="kpi-card kpi-cyan">
+          <div class="kpi-label">Total Incidents</div>
+          <div class="kpi-value text-cyan" id="inc-kpi-total">0</div>
+        </div>
+        <div class="kpi-card kpi-red">
+          <div class="kpi-label">Open / Active</div>
+          <div class="kpi-value text-red" id="inc-kpi-open">0</div>
+        </div>
+        <div class="kpi-card kpi-yellow">
+          <div class="kpi-label">Critical</div>
+          <div class="kpi-value text-yellow" id="inc-kpi-critical">0</div>
+        </div>
+        <div class="kpi-card kpi-green">
+          <div class="kpi-label">Resolved</div>
+          <div class="kpi-value text-green" id="inc-kpi-resolved">0</div>
+        </div>
+      </div>
+
+      <div class="chart-card">
+        <div class="section-hdr">
+          <div class="section-hdr-actions">
+            <div class="section-title">🚨 Incidents</div>
+            <div class="filter-row filter-row-compact">
+              <button type="button" class="filter-chip active" data-inc-filter="all">All</button>
+              <button type="button" class="filter-chip" data-inc-filter="critical">Critical</button>
+              <button type="button" class="filter-chip" data-inc-filter="high">High</button>
+              <button type="button" class="filter-chip" data-inc-filter="open">Open</button>
+              <button type="button" class="filter-chip" data-inc-filter="investigating">Investigating</button>
+            </div>
+          </div>
+          <div class="section-hdr-controls">
+            <div class="search-bar-module">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input type="search" id="inc-search" placeholder="Search incidents…" aria-label="Search incidents" >
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="create-incident-btn">+ Create Incident</button>
+          </div>
+        </div>
+
+        <div class="empty-state" id="incidents-empty">
+          <div class="empty-state-icon">📋</div>
+          <div class="empty-state-title">No incidents yet</div>
+          <div class="empty-state-desc">Create your first security incident to start tracking</div>
+          <button type="button" class="btn btn-primary" id="create-first-incident-btn">+ Create First Incident</button>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th scope="col">ID</th><th scope="col">Title / Category</th><th scope="col">Severity</th><th scope="col">Status</th><th scope="col">Assignee</th><th scope="col">Created</th><th scope="col">Actions</th></tr></thead>
+            <tbody id="incidents-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── MODULE: ASSETS ── -->
+    <section class="module-section" id="module-assets" aria-label="Asset Visibility">
+      <div class="kpi-grid mb-5">
+        <div class="kpi-card kpi-cyan">
+          <div class="kpi-label">Total Assets</div>
+          <div class="kpi-value text-cyan" id="ast-kpi-total">0</div>
+        </div>
+        <div class="kpi-card kpi-green">
+          <div class="kpi-label">Online</div>
+          <div class="kpi-value text-green" id="ast-kpi-online">0</div>
+        </div>
+        <div class="kpi-card kpi-red">
+          <div class="kpi-label">High Risk</div>
+          <div class="kpi-value text-red" id="ast-kpi-risk">0</div>
+        </div>
+        <div class="kpi-card kpi-purple">
+          <div class="kpi-label">Coverage</div>
+          <div class="kpi-value kpi-val-purple">Real-Time</div>
+        </div>
+      </div>
+
+      <div class="section-hdr mb-4">
+        <div class="section-hdr-actions">
+          <div class="section-title">🗺️ Asset Inventory</div>
+          <div class="filter-row filter-row-compact">
+            <button type="button" class="filter-chip active" data-ast-filter="all">All</button>
+            <button type="button" class="filter-chip" data-ast-filter="server">Servers</button>
+            <button type="button" class="filter-chip" data-ast-filter="endpoint">Endpoints</button>
+            <button type="button" class="filter-chip" data-ast-filter="network">Network</button>
+            <button type="button" class="filter-chip" data-ast-filter="cloud">Cloud</button>
+          </div>
+        </div>
+        <div class="section-hdr-controls">
+          <div class="search-bar-module">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="search" id="ast-search" placeholder="Search assets…" aria-label="Search assets" >
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="add-asset-btn">+ Add Asset</button>
+        </div>
+      </div>
+
+      <div class="empty-state" id="assets-empty">
+        <div class="empty-state-icon">🖥️</div>
+        <div class="empty-state-title">No assets registered</div>
+        <div class="empty-state-desc">Add your first asset to start monitoring</div>
+        <button type="button" class="btn btn-primary" onclick="document.getElementById('add-asset-btn').click()">+ Add First Asset</button>
+      </div>
+
+      <div class="assets-grid" id="assets-grid"></div>
+    </section>
+
+    <!-- ── MODULE: SETTINGS ── -->
+    <section class="module-section" id="module-settings" aria-label="Settings">
+      <div class="settings-container">
+
+        <!-- Profile -->
+        <div class="chart-card mb-5">
+          <div class="section-hdr"><div class="section-title">👤 Profile Information</div></div>
+          <form id="profile-form" novalidate>
+            <div class="form-row mb-4">
+              <div class="form-group">
+                <label class="form-label" for="pf-name">Full Name</label>
+                <input class="form-input" type="text" id="pf-name" name="pf-name" >
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="pf-email">Email (read-only)</label>
+                <input class="form-input" type="email" id="pf-email" name="pf-email" readonly  >
+              </div>
+            </div>
+            <div class="form-row mb-4">
+              <div class="form-group">
+                <label class="form-label" for="pf-org">Organization</label>
+                <input class="form-input" type="text" id="pf-org" name="pf-org" >
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="pf-role">Role</label>
+                <select class="form-input form-select" id="pf-role" name="pf-role">
+                  <option value="analyst">SOC Analyst</option>
+                  <option value="soc-manager">SOC Manager</option>
+                  <option value="security-admin">Security Admin</option>
+                  <option value="ciso">CISO</option>
+                </select>
+              </div>
+            </div>
+            <span class="form-error mb-3" id="pf-err"></span>
+            <button type="submit" class="btn btn-primary">Save Profile</button>
+          </form>
+        </div>
+
+        <!-- Password -->
+        <div class="chart-card mb-5">
+          <div class="section-hdr"><div class="section-title">🔐 Change Password</div></div>
+          <form id="password-form" novalidate>
+            <div class="form-group">
+              <label class="form-label" for="pw-current">Current Password</label>
+              <div class="input-wrapper">
+                <input class="form-input" type="password" id="pw-current" name="pw-current" autocomplete="current-password" placeholder="Enter current password" >
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="pw-new">New Password</label>
+              <div class="input-wrapper">
+                <input class="form-input" type="password" id="pw-new" name="pw-new" autocomplete="new-password" placeholder="Create strong new password" >
+              </div>
+              <div class="pw-strength-meter mt-2">
+                <div class="pw-strength-bar"><div class="pw-strength-fill" id="pw-chg-strength-fill"></div></div>
+                <span class="pw-strength-label" id="pw-chg-strength-label"></span>
+              </div>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="pw-confirm">Confirm New Password</label>
+              <input class="form-input" type="password" id="pw-confirm" name="pw-confirm" autocomplete="new-password" placeholder="Repeat new password" >
+            </div>
+            <span class="form-error mb-3" id="pw-err"></span>
+            <button type="submit" class="btn btn-primary btn-submit" id="pw-submit-btn">
+              <span class="btn-text">Update Password</span>
+              <span class="btn-spinner"><span class="spinner"></span></span>
+            </button>
+          </form>
+        </div>
+
+        <!-- Session Info -->
+        <div class="chart-card mb-5">
+          <div class="section-hdr"><div class="section-title">ℹ️ Session Information</div></div>
+          <div class="session-info-list">
+            <div class="session-info-row"><span class="text-muted">Logged in as</span><span class="user-email-val">—</span></div>
+            <div class="session-info-row"><span class="text-muted">Organization</span><span class="user-org-val">—</span></div>
+            <div class="session-info-row"><span class="text-muted">Login time</span><span id="session-login-time">—</span></div>
+            <div class="session-info-row"><span class="text-muted">Session scope</span><span>This browser tab</span></div>
+          </div>
+        </div>
+
+        <!-- Data Management -->
+        <div class="chart-card">
+          <div class="section-hdr"><div class="section-title">💾 Data Management</div></div>
+          <div class="flex gap-3 flex-wrap">
+            <button type="button" class="btn btn-secondary" id="export-data-btn">⬇️ Export All Data (JSON)</button>
+            <button type="button" class="btn btn-danger" id="clear-data-btn">🗑️ Clear Platform Data</button>
+          </div>
+          <p class="chart-sub-note">Export creates a JSON snapshot of all incidents, assets, detection rules, and threat feed data. Clear removes all platform data from this browser (accounts are not deleted).</p>
+        </div>
+
+      </div>
+    </section>
+
+  </main><!-- /content-area -->
+</div><!-- /main-area -->
+
+<!-- ═══════════════════════════════════════════
+     MODALS
+═══════════════════════════════════════════ -->
+
+<!-- Incident Create/Edit Modal -->
+<div class="modal-overlay" id="incident-modal" role="dialog" aria-modal="true" aria-labelledby="incident-modal-title">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 class="modal-title" id="incident-modal-title">Create Incident</h3>
+      <button type="button" class="modal-close" id="incident-modal-close" aria-label="Close">✕</button>
+    </div>
+    <form id="incident-form" novalidate>
+      <div class="form-group">
+        <label class="form-label" for="inc-title">Title *</label>
+        <input class="form-input" type="text" id="inc-title" name="inc-title" placeholder="Brief description of the incident" required >
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="inc-category">Category *</label>
+          <select class="form-input form-select" id="inc-category" name="inc-category">
+            <option value="Network Intrusion">Network Intrusion</option>
+            <option value="Malware">Malware</option>
+            <option value="Phishing">Phishing</option>
+            <option value="Ransomware">Ransomware</option>
+            <option value="Data Breach">Data Breach</option>
+            <option value="Insider Threat">Insider Threat</option>
+            <option value="DDoS">DDoS</option>
+            <option value="Vulnerability">Vulnerability</option>
+            <option value="Other">Other</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="inc-severity">Severity *</label>
+          <select class="form-input form-select" id="inc-severity" name="inc-severity">
+            <option value="critical">Critical</option>
+            <option value="high">High</option>
+            <option value="medium" selected>Medium</option>
+            <option value="low">Low</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="inc-status">Status *</label>
+          <select class="form-input form-select" id="inc-status" name="inc-status">
+            <option value="open" selected>Open</option>
+            <option value="investigating">Investigating</option>
+            <option value="contained">Contained</option>
+            <option value="resolved">Resolved</option>
+            <option value="closed">Closed</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="inc-assignee">Assignee</label>
+          <input class="form-input" type="text" id="inc-assignee" name="inc-assignee" placeholder="Team member name" >
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="inc-desc">Description</label>
+        <textarea class="form-input " id="inc-desc" name="inc-desc" rows="3" placeholder="Detailed description of the incident, affected systems, initial findings…"></textarea>
+      </div>
+      <span class="form-error mb-3" id="inc-err"></span>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" id="incident-modal-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Incident</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Incident Delete Confirm Modal -->
+<div class="modal-overlay" id="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+  <div class="modal modal-sm">
+    <div class="modal-header">
+      <h3 class="modal-title" id="confirm-modal-title">Delete Incident?</h3>
+      <button type="button" class="modal-close" id="confirm-modal-close" aria-label="Close">✕</button>
+    </div>
+    <p class="text-secondary mb-6">This action is permanent and cannot be undone. The incident will be removed from all records.</p>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-secondary" id="confirm-cancel-btn">Cancel</button>
+      <button type="button" class="btn btn-danger" id="confirm-action-btn">Delete Incident</button>
+    </div>
+  </div>
+</div>
+
+<!-- Asset Add/Edit Modal -->
+<div class="modal-overlay" id="asset-modal" role="dialog" aria-modal="true" aria-labelledby="asset-modal-title">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 class="modal-title" id="asset-modal-title">Add Asset</h3>
+      <button type="button" class="modal-close" id="asset-modal-close" aria-label="Close">✕</button>
+    </div>
+    <form id="asset-form" novalidate>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="asset-name">Asset Name *</label>
+          <input class="form-input" type="text" id="asset-name" name="asset-name" placeholder="e.g. Web Server 01" required >
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="asset-ip">IP / Hostname</label>
+          <input class="form-input" type="text" id="asset-ip" name="asset-ip" placeholder="e.g. 192.168.1.10" >
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="asset-type">Type *</label>
+          <select class="form-input form-select" id="asset-type" name="asset-type">
+            <option value="server">Server</option>
+            <option value="endpoint">Endpoint</option>
+            <option value="network">Network Device</option>
+            <option value="cloud">Cloud Resource</option>
+            <option value="iot">IoT Device</option>
+            <option value="other">Other</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="asset-status">Status *</label>
+          <select class="form-input form-select" id="asset-status" name="asset-status">
+            <option value="online" selected>Online</option>
+            <option value="offline">Offline</option>
+            <option value="maintenance">Maintenance</option>
+            <option value="warning">Warning</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="asset-notes">Notes</label>
+        <textarea class="form-input " id="asset-notes" name="asset-notes" rows="2" placeholder="Optional notes about this asset"></textarea>
+      </div>
+      <span class="form-error mb-3" id="asset-err"></span>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" id="asset-modal-cancel">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Asset</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Asset Delete Confirm -->
+<div class="modal-overlay" id="asset-confirm-modal" role="dialog" aria-modal="true">
+  <div class="modal modal-sm">
+    <div class="modal-header">
+      <h3 class="modal-title">Remove Asset?</h3>
+      <button type="button" class="modal-close" id="asset-confirm-close" aria-label="Close">✕</button>
+    </div>
+    <p class="text-secondary mb-6">This asset will be permanently removed from your inventory.</p>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-secondary" id="asset-confirm-cancel">Cancel</button>
+      <button type="button" class="btn btn-danger" id="asset-confirm-btn">Remove Asset</button>
+    </div>
+  </div>
+</div>
+
+<!-- Data Clear Confirm -->
+<div class="modal-overlay" id="clear-confirm-modal" role="dialog" aria-modal="true">
+  <div class="modal modal-sm">
+    <div class="modal-header">
+      <h3 class="modal-title text-red">⚠️ Clear All Platform Data?</h3>
+      <button type="button" class="modal-close" id="clear-confirm-close" aria-label="Close">✕</button>
+    </div>
+    <p class="text-secondary mb-3">This will permanently delete:</p>
+    <ul class="delete-list mb-6">
+      <li>All incidents</li>
+      <li>All registered assets</li>
+      <li>All threat feed entries</li>
+      <li>All detection rules</li>
+    </ul>
+    <p class="text-red font-sm mb-6">Your account credentials will NOT be deleted. This cannot be undone.</p>
+    <div class="modal-actions">
+      <button type="button" class="btn btn-secondary" id="clear-cancel-btn">Cancel</button>
+      <button type="button" class="btn btn-danger" id="clear-confirm-btn">Clear All Data</button>
+    </div>
+  </div>
+</div>
+
+<!-- Toast Container -->
+<section id="toast-container" aria-live="polite" aria-label="Notifications"></section>
+
+<!-- ═══════════════════════════════════════════
+     SCRIPTS — Loaded in dependency order (no ES modules)
+═══════════════════════════════════════════ -->
+<!-- 1. Auth (no deps) -->
+<script src="assets/js/auth.js"></script>
+<!-- 2. Incidents (defines NAY.incidents used by overview/correlation) -->
+<script src="assets/js/incidents.js"></script>
+<!-- 3. Feature modules (register module:activate listeners) -->
+<script src="assets/js/overview.js"></script>
+<script src="assets/js/threat-feed.js"></script>
+<script src="assets/js/detection.js"></script>
+<script src="assets/js/assets-module.js"></script>
+<script src="assets/js/correlation.js"></script>
+<script src="assets/js/settings.js"></script>
+<!-- 4. Dashboard shell — MUST be last (triggers first module:activate) -->
+<script src="assets/js/dashboard.js"></script>
+
+<!-- Inline: session guard runs immediately on page load -->
+<script>
+// Immediate guard before dashboard.js DOMContentLoaded fires
+(function() {
+  var s = null;
+  try { s = JSON.parse(sessionStorage.getItem('nay_utp_session') || 'null'); } catch {}
+  if (!s) window.location.replace('login.html');
+})();
+</script>
+
+</body>
+</html>

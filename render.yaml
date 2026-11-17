@@ -1,0 +1,15 @@
+# Render Blueprint specification for NAY UTP
+# Documentation: https://render.com/docs/blueprint-spec
+
+services:
+  - type: web
+    name: nay-utp
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production

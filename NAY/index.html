@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NAY UTP — Threat Intelligence &amp; Incident Response Platform</title>
+  <meta name="description" content="A unified cybersecurity intelligence platform that integrates fragmented data, automates investigation, and orchestrates coordinated response. MIT School of Computing, Group TY-CS-118.">
+  <link rel="stylesheet" href="assets/css/global.css">
+  <link rel="stylesheet" href="assets/css/landing.css">
+</head>
+<body>
+
+<!-- ═══════════════════════════════════════════
+     NAVBAR
+═══════════════════════════════════════════ -->
+<nav class="navbar" id="navbar" aria-label="Main navigation">
+  <a href="index.html" class="nav-brand" aria-label="NAY UTP Home">
+    <div class="nav-logo-box">
+      <div class="nav-logo-text">MIT-ADT<br>UNIVERSITY</div>
+    </div>
+    <span class="nav-platform">NAY <span>UTP</span></span>
+  </a>
+
+  <ul class="nav-links">
+    <li><a href="#problem">Problem</a></li>
+    <li><a href="#features">Features</a></li>
+    <li><a href="#architecture">Architecture</a></li>
+    <li><a href="#team">Team</a></li>
+  </ul>
+
+  <div class="nav-actions">
+    <a href="login.html" class="btn btn-secondary btn-sm">Sign In</a>
+    <a href="register.html" class="btn btn-primary btn-sm">Get Started</a>
+  </div>
+
+  <button type="button" class="mobile-menu-btn" id="mobile-menu-btn" aria-label="Toggle menu">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+  </button>
+</nav>
+
+<!-- ═══════════════════════════════════════════
+     HERO
+═══════════════════════════════════════════ -->
+<section class="hero" id="hero" aria-label="Hero section">
+  <div class="hero-grid" aria-hidden="true"></div>
+  <canvas id="hero-canvas" aria-hidden="true"></canvas>
+  <div class="hero-orb hero-orb-1" aria-hidden="true"></div>
+  <div class="hero-orb hero-orb-2" aria-hidden="true"></div>
+  <div class="hero-orb hero-orb-3" aria-hidden="true"></div>
+
+  <div class="hero-content">
+    <div class="hero-badge">
+      <span class="dot dot-green"></span>
+      System Active · Group TY-CS-118 · MIT School of Computing
+    </div>
+
+    <h1 class="hero-title">
+      Unified Threat
+      <span class="line-accent">Intelligence &amp; Response</span>
+    </h1>
+
+    <p class="hero-sub">
+      Organizations face fragmented visibility, delayed detection, and inefficient incident handling.
+      We integrate, automate, and orchestrate — giving your security team a single resilient platform
+      to detect, analyze, and respond to every evolving cyber threat.
+    </p>
+
+    <div class="hero-actions">
+      <a href="register.html" class="btn btn-primary btn-lg" id="hero-cta-register">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg>
+        Create Account
+      </a>
+      <a href="login.html" class="btn btn-secondary btn-lg" id="hero-cta-login">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
+        Sign In
+      </a>
+    </div>
+
+    <div class="hero-stats">
+      <div class="hero-stat">
+        <span class="hero-stat-value text-cyan">360°</span>
+        <span class="hero-stat-label">Asset Visibility</span>
+      </div>
+      <div class="hero-stat">
+        <span class="hero-stat-value text-green">&lt;1min</span>
+        <span class="hero-stat-label">Detection Time</span>
+      </div>
+      <div class="hero-stat">
+        <span class="hero-stat-value text-purple">6</span>
+        <span class="hero-stat-label">Integrated Modules</span>
+      </div>
+      <div class="hero-stat">
+        <span class="hero-stat-value text-yellow">Real-Time</span>
+        <span class="hero-stat-label">Threat Correlation</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════
+     PROBLEM STATEMENT
+═══════════════════════════════════════════ -->
+<section class="problem-section" id="problem" aria-labelledby="problem-heading">
+  <div class="container">
+    <div class="problem-grid">
+      <div class="problem-text reveal">
+        <div class="section-label">Problem Statement</div>
+        <h2 class="section-heading" id="problem-heading">The Fragmented Security Landscape</h2>
+        <p class="section-desc">
+          Organizations struggle to maintain timely visibility, accurate investigation, and coordinated response to cybersecurity incidents. Fragmented security data, complex attacks, and distributed digital assets cause delayed detection, inefficient handling, and inconsistent defense — leaving enterprises vulnerable to evolving threats.
+        </p>
+
+        <div class="problem-points">
+          <div class="problem-point">
+            <div class="problem-point-icon red">⚠️</div>
+            <div class="problem-point-body">
+              <h4>Fragmented Security Data</h4>
+              <p>Data spread across multiple security tools with no unified view</p>
+            </div>
+          </div>
+          <div class="problem-point">
+            <div class="problem-point-icon yellow">⏱️</div>
+            <div class="problem-point-body">
+              <h4>Delayed Threat Detection</h4>
+              <p>Manual analysis is slow; complex threats go unnoticed</p>
+            </div>
+          </div>
+          <div class="problem-point">
+            <div class="problem-point-icon orange">🔀</div>
+            <div class="problem-point-body">
+              <h4>Inefficient Incident Handling</h4>
+              <p>Manual workflows delay response and complex coordination between teams</p>
+            </div>
+          </div>
+          <div class="problem-point">
+            <div class="problem-point-icon purple">🛡️</div>
+            <div class="problem-point-body">
+              <h4>Inconsistent Security Posture</h4>
+              <p>Difficult to track incidents; exposure to evolving cyber threats</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="problem-card reveal delay-2">
+        <div class="problem-card-title">📋 Proposed Solution</div>
+        <p>
+          We propose a unified cybersecurity intelligence platform that integrates fragmented data, automates investigation, and orchestrates coordinated response. By consolidating visibility across distributed assets and simplifying complex threat handling, organizations can achieve faster detection, efficient incident management, and a consistent, resilient security posture against evolving cyber risks.
+        </p>
+        <div class="solution-points">
+          <div class="solution-point"><span class="text-green">✔</span><span>Integrates data from all security tools</span></div>
+          <div class="solution-point"><span class="text-green">✔</span><span>Creates centralized security intelligence data layer</span></div>
+          <div class="solution-point"><span class="text-green">✔</span><span>Automated advanced threat detection</span></div>
+          <div class="solution-point"><span class="text-green">✔</span><span>Correlation engine for faster, accurate analysis</span></div>
+          <div class="solution-point"><span class="text-green">✔</span><span>Automated incident response orchestration</span></div>
+          <div class="solution-point"><span class="text-green">✔</span><span>Consistent monitoring across all assets</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════
+     FEATURES
+═══════════════════════════════════════════ -->
+<section id="features" aria-labelledby="features-heading">
+  <div class="container">
+    <div class="text-center reveal">
+      <div class="section-label centered">Platform Capabilities</div>
+      <h2 class="section-heading" id="features-heading">Six Integrated Security Modules</h2>
+      <p class="section-desc centered">Every module is purpose-built to address a specific dimension of your security posture — from raw threat data ingestion to correlated incident response.</p>
+    </div>
+
+    <div class="features-grid">
+      <div class="feature-card reveal">
+        <div class="feature-icon-wrap cyan">🛡️</div>
+        <h3>Threat Intelligence Feed</h3>
+        <p>Real-time ingestion and display of threat indicators — IOCs, CVEs, actor profiles, and confidence scores. Filterable by severity and type.</p>
+      </div>
+      <div class="feature-card reveal delay-1">
+        <div class="feature-icon-wrap purple">🔍</div>
+        <h3>Detection Engine</h3>
+        <p>Anomaly scoring, detection timelines, category breakdowns, and user-configurable detection rules stored and evaluated in real time.</p>
+      </div>
+      <div class="feature-card reveal delay-15">
+        <div class="feature-icon-wrap red">🚨</div>
+        <h3>Incident Management</h3>
+        <p>Full lifecycle CRUD for security incidents. Assign severity, track status, designate owners, and filter by any dimension.</p>
+      </div>
+      <div class="feature-card reveal delay-2">
+        <div class="feature-icon-wrap green">🗺️</div>
+        <h3>Asset Visibility</h3>
+        <p>Register and monitor every endpoint, server, cloud resource, and network device. Dynamic risk scores computed from linked incidents.</p>
+      </div>
+      <div class="feature-card reveal delay-25">
+        <div class="feature-icon-wrap yellow">📈</div>
+        <h3>Correlation Engine</h3>
+        <p>Scatter timeline of all events across assets. Automatic attack chain detection when 3+ incidents correlate within a 1-hour window.</p>
+      </div>
+      <div class="feature-card reveal delay-3">
+        <div class="feature-icon-wrap orange">⚙️</div>
+        <h3>Settings &amp; Profile</h3>
+        <p>Full profile management, password change with strength enforcement, data export/import, and session security controls.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════
+     ARCHITECTURE
+═══════════════════════════════════════════ -->
+<section class="arch-section" id="architecture" aria-labelledby="arch-heading">
+  <div class="container">
+    <div class="text-center reveal">
+      <div class="section-label centered">System Design</div>
+      <h2 class="section-heading" id="arch-heading">End-to-End Platform Architecture</h2>
+      <p class="section-desc centered">From raw security feeds to unified dashboard — every data path is integrated, correlated, and orchestrated.</p>
+    </div>
+
+    <div class="arch-diagram reveal">
+      <div class="arch-flow">
+        <div class="arch-node">
+          <div class="arch-node-box n-cyan">
+            <span class="arch-node-icon">📡</span>
+            <div class="arch-node-label">Security Feeds</div>
+            <div class="arch-node-sub">Logs · Networks · Apps</div>
+          </div>
+        </div>
+        <div class="arch-arrow">→</div>
+        <div class="arch-node">
+          <div class="arch-node-box n-purple">
+            <span class="arch-node-icon">🗄️</span>
+            <div class="arch-node-label">Data Layer</div>
+            <div class="arch-node-sub">Unified feeds · Storage</div>
+          </div>
+        </div>
+        <div class="arch-arrow">→</div>
+        <div class="arch-node">
+          <div class="arch-node-box n-red">
+            <span class="arch-node-icon">🔍</span>
+            <div class="arch-node-label">Detection Engine</div>
+            <div class="arch-node-sub">Anomaly · Rules</div>
+          </div>
+        </div>
+        <div class="arch-arrow">→</div>
+        <div class="arch-node">
+          <div class="arch-node-box n-yellow">
+            <span class="arch-node-icon">🔗</span>
+            <div class="arch-node-label">Correlation</div>
+            <div class="arch-node-sub">Timeline · Chains</div>
+          </div>
+        </div>
+        <div class="arch-arrow">→</div>
+        <div class="arch-node">
+          <div class="arch-node-box n-orange">
+            <span class="arch-node-icon">⚡</span>
+            <div class="arch-node-label">Orchestration</div>
+            <div class="arch-node-sub">Response · Remediation</div>
+          </div>
+        </div>
+        <div class="arch-arrow">→</div>
+        <div class="arch-node">
+          <div class="arch-node-box n-green">
+            <span class="arch-node-icon">📊</span>
+            <div class="arch-node-label">Dashboard</div>
+            <div class="arch-node-sub">Real-time · Unified</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════
+     TEAM
+═══════════════════════════════════════════ -->
+<section id="team" aria-labelledby="team-heading">
+  <div class="container">
+    <div class="text-center reveal">
+      <div class="section-label centered">The Team</div>
+      <h2 class="section-heading" id="team-heading">Group TY-CS-118</h2>
+      <p class="section-desc centered">Department of Computer Science &amp; Engineering, MIT School of Computing, MIT-ADT University, Pune</p>
+    </div>
+
+    <div class="team-grid">
+      <div class="team-card reveal">
+        <div class="team-avatar">NS</div>
+        <div class="team-name">Nayan Solanki</div>
+        <div class="team-role">Team Lead</div>
+        <div class="team-desc">Threat Intelligence &amp; Detection Engine architecture</div>
+      </div>
+      <div class="team-card reveal delay-1">
+        <div class="team-avatar">VG</div>
+        <div class="team-name">Vansh Gupta</div>
+        <div class="team-role">Developer</div>
+        <div class="team-desc">Incident Management &amp; Correlation Engine</div>
+      </div>
+      <div class="team-card reveal delay-2">
+        <div class="team-avatar">AP</div>
+        <div class="team-name">Atharva Patre</div>
+        <div class="team-role">Developer</div>
+        <div class="team-desc">Asset Visibility &amp; Dashboard UI/UX</div>
+      </div>
+      <div class="team-card reveal delay-3">
+        <div class="team-avatar">SK</div>
+        <div class="team-name">Saurav Kumar</div>
+        <div class="team-role">Developer</div>
+        <div class="team-desc">Auth System, Security &amp; Platform Integration</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════
+     FACULTY
+═══════════════════════════════════════════ -->
+<section class="faculty-section" aria-labelledby="faculty-heading">
+  <div class="container">
+    <div class="text-center reveal mb-8">
+      <div class="section-label centered">Faculty Guide</div>
+      <h2 class="section-heading" id="faculty-heading">Academic Supervision</h2>
+    </div>
+    <div class="faculty-card reveal">
+      <div class="faculty-avatar">VM</div>
+      <div>
+        <div class="faculty-label">Faculty Guide</div>
+        <div class="faculty-name">Prof. Vikas More</div>
+        <div class="faculty-dept">Department of Computer Science &amp; Engineering</div>
+        <div class="faculty-inst">MIT School of Computing · MIT-ADT University, Pune, India</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════════════════
+     FOOTER
+═══════════════════════════════════════════ -->
+<footer>
+  <div class="container">
+    <div class="footer-inner">
+      <div class="footer-brand">
+        <strong>NAY <span>UTP</span></strong> — Unified Threat Intelligence &amp; Response Platform<br>
+        MIT School of Computing · MIT-ADT University, Pune, India
+      </div>
+      <div class="footer-meta">
+        Group TY-CS-118 · Academic Year 2025–26<br>
+        Faculty Guide: Prof. Vikas More
+      </div>
+    </div>
+  </div>
+</footer>
+
+<!-- ═══════════════════════════════════════════
+     SCRIPTS
+═══════════════════════════════════════════ -->
+<script>
+/* ---- Navbar scroll effect ---- */
+window.addEventListener('scroll', () => {
+  document.getElementById('navbar').classList.toggle('scrolled', window.scrollY > 40);
+});
+
+/* ---- Particle canvas ---- */
+(function() {
+  const canvas = document.getElementById('hero-canvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  let W, H, particles = [];
+
+  function resize() {
+    W = canvas.width  = window.innerWidth;
+    H = canvas.height = window.innerHeight;
+  }
+  resize();
+  window.addEventListener('resize', resize);
+
+  function rand(min, max) { return Math.random() * (max - min) + min; }
+
+  for (let i = 0; i < 60; i++) {
+    particles.push({
+      x: rand(0, window.innerWidth), y: rand(0, window.innerHeight),
+      r: rand(0.8, 2.5), vx: rand(-0.3, 0.3), vy: rand(-0.3, 0.3),
+      a: rand(0.2, 0.7),
+    });
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    particles.forEach(p => {
+      p.x += p.vx; p.y += p.vy;
+      if (p.x < 0) p.x = W; if (p.x > W) p.x = 0;
+      if (p.y < 0) p.y = H; if (p.y > H) p.y = 0;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(0,212,255,${p.a})`;
+      ctx.fill();
+    });
+    // Draw connecting lines
+    for (let i = 0; i < particles.length; i++) {
+      for (let j = i + 1; j < particles.length; j++) {
+        const dx = particles[i].x - particles[j].x;
+        const dy = particles[i].y - particles[j].y;
+        const dist = Math.sqrt(dx*dx + dy*dy);
+        if (dist < 120) {
+          ctx.beginPath();
+          ctx.strokeStyle = `rgba(0,212,255,${0.06 * (1 - dist/120)})`;
+          ctx.lineWidth = 0.5;
+          ctx.moveTo(particles[i].x, particles[i].y);
+          ctx.lineTo(particles[j].x, particles[j].y);
+          ctx.stroke();
+        }
+      }
+    }
+    requestAnimationFrame(draw);
+  }
+  draw();
+})();
+
+/* ---- Scroll reveal ---- */
+(function() {
+  const observer = new IntersectionObserver((entries) => {
+    entries.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); observer.unobserve(e.target); } });
+  }, { threshold: 0.1, rootMargin: '0px 0px -40px 0px' });
+  document.querySelectorAll('.reveal').forEach(el => observer.observe(el));
+})();
+
+/* ---- Smooth nav scroll ---- */
+document.querySelectorAll('.nav-links a[href^="#"]').forEach(a => {
+  a.addEventListener('click', e => {
+    e.preventDefault();
+    document.querySelector(a.getAttribute('href'))?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+});
+</script>
+</body>
+</html>
