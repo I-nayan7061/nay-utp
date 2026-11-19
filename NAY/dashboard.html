@@ -128,6 +128,12 @@
     </div>
 
     <div class="topbar-right">
+      <!-- CISO Connect Application Button -->
+      <button type="button" class="btn btn-primary btn-sm" id="btn-ciso-connect" onclick="window.NAY.assets && window.NAY.assets.openConnectModal ? window.NAY.assets.openConnectModal() : document.getElementById('add-asset-btn').click()" style="display:flex;align-items:center;gap:6px;font-size:0.8rem;padding:6px 14px;box-shadow:var(--shadow-sm);">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+        <span>+ Connect System</span>
+      </button>
+
       <!-- Notifications -->
       <button type="button" class="topbar-btn" id="notif-btn" aria-label="Notifications" aria-haspopup="true" aria-expanded="false">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
@@ -383,7 +389,11 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
               <input type="search" id="tf-search" placeholder="Search IOC, actor, CVE…" aria-label="Search threat feed" >
             </div>
-            <button type="button" class="btn btn-sm btn-secondary" id="tf-refresh" title="Add new threat entry">
+            <button type="button" class="btn btn-sm btn-primary" id="tf-sync-live" title="Fetch live real-world indicators from CISA KEV and Emerging Threats">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              Sync Live OSINT Feeds
+            </button>
+            <button type="button" class="btn btn-sm btn-secondary" id="tf-refresh" title="Reload threat entries">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
               Refresh
             </button>
@@ -655,10 +665,10 @@
         </div>
 
         <div class="empty-state" id="incidents-empty">
-          <div class="empty-state-icon">📋</div>
-          <div class="empty-state-title">No incidents yet</div>
-          <div class="empty-state-desc">Create your first security incident to start tracking</div>
-          <button type="button" class="btn btn-primary" id="create-first-incident-btn">+ Create First Incident</button>
+          <div class="empty-state-icon">🛡️</div>
+          <div class="empty-state-title">No Active Security Incidents</div>
+          <div class="empty-state-desc">All monitored systems and endpoints are operating within normal security thresholds. Live anomalies and outage events will appear here in real time.</div>
+          <button type="button" class="btn btn-primary" id="create-first-incident-btn">+ Log Security Incident</button>
         </div>
 
         <div class="table-wrap">
@@ -712,10 +722,10 @@
       </div>
 
       <div class="empty-state" id="assets-empty">
-        <div class="empty-state-icon">🖥️</div>
-        <div class="empty-state-title">No assets registered</div>
-        <div class="empty-state-desc">Add your first asset to start monitoring</div>
-        <button type="button" class="btn btn-primary" onclick="document.getElementById('add-asset-btn').click()">+ Add First Asset</button>
+        <div class="empty-state-icon">🌐</div>
+        <div class="empty-state-title">No Systems or Websites Connected</div>
+        <div class="empty-state-desc">The CISO or Security Leads can connect web applications, external sites, or internal servers to initiate continuous automated health, SSL, and security posture monitoring for all security personnel.</div>
+        <button type="button" class="btn btn-primary" onclick="document.getElementById('add-asset-btn').click()">+ Connect System / Website</button>
       </div>
 
       <div class="assets-grid" id="assets-grid"></div>
@@ -1135,52 +1145,75 @@
 
 <!-- Asset Add/Edit Modal -->
 <div class="modal-overlay" id="asset-modal" role="dialog" aria-modal="true" aria-labelledby="asset-modal-title">
-  <div class="modal">
+  <div class="modal" style="max-width: 560px;">
     <div class="modal-header">
-      <h3 class="modal-title" id="asset-modal-title">Add Asset</h3>
+      <h3 class="modal-title" id="asset-modal-title">Connect Monitored Application / System</h3>
       <button type="button" class="modal-close" id="asset-modal-close" aria-label="Close">✕</button>
     </div>
     <form id="asset-form" novalidate>
       <div class="form-row">
         <div class="form-group">
-          <label class="form-label" for="asset-name">Asset Name *</label>
-          <input class="form-input" type="text" id="asset-name" name="asset-name" placeholder="e.g. Web Server 01" required >
+          <label class="form-label" for="asset-name">Application / System Name *</label>
+          <input class="form-input" type="text" id="asset-name" name="asset-name" placeholder="e.g. Corporate Web Portal, Payment API" required >
         </div>
         <div class="form-group">
-          <label class="form-label" for="asset-ip">IP / Hostname</label>
-          <input class="form-input" type="text" id="asset-ip" name="asset-ip" placeholder="e.g. 192.168.1.10" >
+          <label class="form-label" for="asset-url">Target Endpoint URL *</label>
+          <input class="form-input" type="text" id="asset-url" name="asset-url" placeholder="https://app.domain.com or http://localhost:8080" required >
         </div>
       </div>
       <div class="form-row">
         <div class="form-group">
-          <label class="form-label" for="asset-type">Type *</label>
+          <label class="form-label" for="asset-type">System Type *</label>
           <select class="form-input form-select" id="asset-type" name="asset-type">
-            <option value="server">Server</option>
-            <option value="endpoint">Endpoint</option>
-            <option value="network">Network Device</option>
-            <option value="cloud">Cloud Resource</option>
-            <option value="iot">IoT Device</option>
-            <option value="other">Other</option>
+            <option value="web-app" selected>Web Application</option>
+            <option value="api">API Gateway / Microservice</option>
+            <option value="server">Application Server</option>
+            <option value="database">Database Cluster</option>
+            <option value="cloud">Cloud Infrastructure</option>
+            <option value="network">Perimeter Network Host</option>
           </select>
         </div>
         <div class="form-group">
-          <label class="form-label" for="asset-status">Status *</label>
-          <select class="form-input form-select" id="asset-status" name="asset-status">
-            <option value="online" selected>Online</option>
-            <option value="offline">Offline</option>
-            <option value="maintenance">Maintenance</option>
-            <option value="warning">Warning</option>
+          <label class="form-label" for="asset-env">Environment *</label>
+          <select class="form-input form-select" id="asset-env" name="asset-env">
+            <option value="Production" selected>Production</option>
+            <option value="Staging">Staging</option>
+            <option value="Internal / Corporate">Internal / Corporate</option>
+            <option value="Development">Development</option>
           </select>
         </div>
       </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="asset-crit">Criticality Tier</label>
+          <select class="form-input form-select" id="asset-crit" name="asset-crit">
+            <option value="critical">Tier 1: Critical (Mission Critical)</option>
+            <option value="high" selected>Tier 2: High Priority</option>
+            <option value="medium">Tier 3: Medium Priority</option>
+            <option value="low">Tier 4: Low Priority</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="asset-ip">IP Address / Hostname (Optional)</label>
+          <input class="form-input" type="text" id="asset-ip" name="asset-ip" placeholder="e.g. 10.0.1.25" >
+        </div>
+      </div>
       <div class="form-group">
-        <label class="form-label" for="asset-notes">Notes</label>
-        <textarea class="form-input " id="asset-notes" name="asset-notes" rows="2" placeholder="Optional notes about this asset"></textarea>
+        <label class="form-label" for="asset-notes">Security & Architecture Notes</label>
+        <textarea class="form-input" id="asset-notes" name="asset-notes" rows="2" placeholder="Owner contact, SLA requirements, or notes"></textarea>
+      </div>
+      <div style="background:var(--bg-surface);padding:10px 14px;border-radius:var(--r-md);margin-bottom:14px;border:1px solid var(--border);">
+        <div style="display:flex;align-items:center;gap:8px;font-size:0.8rem;color:var(--text-primary);font-weight:600;">
+          <span>🛡️ Automated Active Threat & SLA Probing Enabled</span>
+        </div>
+        <div style="font-size:0.72rem;color:var(--text-muted);margin-top:3px;">
+          NAY UTP will monitor HTTP availability, response latency, and HTTP defensive headers. Any outage or severe vulnerability automatically alerts all SOC analysts.
+        </div>
       </div>
       <span class="form-error mb-3" id="asset-err"></span>
       <div class="modal-actions">
         <button type="button" class="btn btn-secondary" id="asset-modal-cancel">Cancel</button>
-        <button type="submit" class="btn btn-primary">Save Asset</button>
+        <button type="submit" class="btn btn-primary" id="btn-save-asset">Connect &amp; Probe Now</button>
       </div>
     </form>
   </div>
@@ -1230,7 +1263,7 @@
      SCRIPTS — Loaded in dependency order (no ES modules)
 ═══════════════════════════════════════════ -->
 <!-- 1. Auth (no deps) -->
-<script src="assets/js/auth.js"></script>
+<script src="assets/js/auth.js?v=2.5.2"></script>
 <!-- 2. Incidents (defines NAY.incidents used by overview/correlation) -->
 <script src="assets/js/incidents.js"></script>
 <!-- 3. Feature modules (register module:activate listeners) -->

@@ -59,6 +59,9 @@ function getDatabase(dbFilePath = DB_PATH) {
   // Ensure Phase 6 Threat Anticipation, Continuous Learning & Predictive Analytics
   ensurePhase6Schema(db);
 
+  // Ensure CISO Monitored System & Application Columns
+  ensureMonitoredSystemSchema(db);
+
   // Seed baseline roles & permissions
   seedRolesAndPermissions(db);
 
@@ -67,6 +70,28 @@ function getDatabase(dbFilePath = DB_PATH) {
   }
 
   return db;
+}
+
+function ensureMonitoredSystemSchema(db) {
+  function getCols(table) {
+    try {
+      return db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
+    } catch (_) {
+      return [];
+    }
+  }
+
+  const assetCols = getCols('assets');
+  if (assetCols.length > 0) {
+    if (!assetCols.includes('url')) db.exec("ALTER TABLE assets ADD COLUMN url TEXT;");
+    if (!assetCols.includes('environment')) db.exec("ALTER TABLE assets ADD COLUMN environment TEXT DEFAULT 'Production';");
+    if (!assetCols.includes('last_status_code')) db.exec("ALTER TABLE assets ADD COLUMN last_status_code INTEGER;");
+    if (!assetCols.includes('last_latency_ms')) db.exec("ALTER TABLE assets ADD COLUMN last_latency_ms INTEGER;");
+    if (!assetCols.includes('last_checked_at')) db.exec("ALTER TABLE assets ADD COLUMN last_checked_at TEXT;");
+    if (!assetCols.includes('security_score')) db.exec("ALTER TABLE assets ADD COLUMN security_score INTEGER DEFAULT 100;");
+    if (!assetCols.includes('security_issues')) db.exec("ALTER TABLE assets ADD COLUMN security_issues TEXT;");
+    if (!assetCols.includes('monitoring_enabled')) db.exec("ALTER TABLE assets ADD COLUMN monitoring_enabled INTEGER DEFAULT 1;");
+  }
 }
 
 function ensurePhase3Schema(db) {
@@ -1130,139 +1155,12 @@ function migrateFromJSON(db = getDatabase()) {
     INSERT OR IGNORE INTO threat_sources (id, name, source_type, url, confidence_rating)
     VALUES (?, ?, ?, ?, ?)
   `);
-  insertSource.run('src-volt', 'Volt Typhoon C2 Tracker', 'curated', 'https://cisa.gov/advisories/aa24-038a', 0.95);
-  insertSource.run('src-apt28', 'APT28 Fancy Bear IOC Feed', 'osint', 'https://mandiant.com/threat-profiles/apt28', 0.94);
-  insertSource.run('src-lockbit', 'LockBit 3.0 Ransomware Intel', 'osint', 'https://cisa.gov/news-events/cybersecurity-advisories/aa23-165a', 0.98);
-  insertSource.run('src-internal', 'SENTIQ Internal SOC Telemetry', 'internal', null, 0.90);
+  insertSource.run('src-internal', 'Enterprise SOC Monitored Telemetry', 'internal', null, 1.0);
 
-  const baselineThreats = [
-    {
-      id: 'ti-1',
-      indicator_value: '185.220.101.45',
-      indicator_type: 'IP',
-      threat_type: 'Command Injection',
-      category: 'Web Shell / C2',
-      severity: 'critical',
-      confidence: 96,
-      actor: 'Volt Typhoon',
-      cve: 'CVE-2024-21887',
-      origin_country: 'China',
-      protocol: 'HTTPS',
-      port: 443,
-      status: 'Active',
-      description: 'Web shell injection attempt targeting edge VPN appliances.',
-      source_id: 'src-volt'
-    },
-    {
-      id: 'ti-2',
-      indicator_value: '194.26.29.112',
-      indicator_type: 'IP',
-      threat_type: 'C2 Beacon',
-      category: 'Cobalt Strike C2',
-      severity: 'critical',
-      confidence: 94,
-      actor: 'APT28 (Fancy Bear)',
-      cve: 'CVE-2023-38831',
-      origin_country: 'Russia',
-      protocol: 'HTTPS',
-      port: 443,
-      status: 'Active',
-      description: 'Cobalt strike beaconing node targeting financial institutions.',
-      source_id: 'src-apt28'
-    },
-    {
-      id: 'ti-3',
-      indicator_value: '45.142.166.72',
-      indicator_type: 'IP',
-      threat_type: 'Brute Force',
-      category: 'Brute Force / Scanner',
-      severity: 'high',
-      confidence: 91,
-      actor: 'LockBit 3.0 Affiliate',
-      cve: 'CVE-2023-34362',
-      origin_country: 'Bulgaria',
-      protocol: 'SSH',
-      port: 22,
-      status: 'Active',
-      description: 'Automated brute-force credential stuffing node.',
-      source_id: 'src-lockbit'
-    },
-    {
-      id: 'ti-4',
-      indicator_value: 'edge-auth-telemetry.com',
-      indicator_type: 'Domain',
-      threat_type: 'Data Exfiltration',
-      category: 'Exfiltration Gateway',
-      severity: 'critical',
-      confidence: 98,
-      actor: 'Scattered Spider',
-      cve: 'CVE-2023-4966',
-      origin_country: 'USA',
-      protocol: 'HTTPS',
-      port: 443,
-      status: 'Active',
-      description: 'Rogue staging domain used for active credential harvesting and exfiltration.',
-      source_id: 'src-internal'
-    },
-    {
-      id: 'ti-5',
-      indicator_value: '4444',
-      indicator_type: 'Port',
-      threat_type: 'Reverse Shell',
-      category: 'Reverse Shell Listener',
-      severity: 'high',
-      confidence: 88,
-      actor: 'Metasploit / C2',
-      cve: 'N/A',
-      origin_country: 'Unknown',
-      protocol: 'TCP',
-      port: 4444,
-      status: 'Active',
-      description: 'Default reverse shell listener port for unauthorized command execution.',
-      source_id: 'src-internal'
-    }
-  ];
+  // 3. Assets Migration (Clean: only migrated from actual persistent store if present)
+  // No synthetic mock assets are auto-injected.
 
-  const insertThreat = db.prepare(`
-    INSERT OR REPLACE INTO threat_indicators (
-      id, indicator_value, indicator_type, threat_type, category, severity,
-      confidence, actor, cve, origin_country, protocol, port, status, description, source_id
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  for (const t of baselineThreats) {
-    insertThreat.run(
-      t.id, t.indicator_value, t.indicator_type, t.threat_type, t.category,
-      t.severity, t.confidence, t.actor, t.cve, t.origin_country, t.protocol,
-      t.port, t.status, t.description, t.source_id
-    );
-    stats.threatsMigrated++;
-  }
-
-  // 3. Assets Migration
-  const defaultAssets = [
-    { id: 'asset-dc-01', name: 'AD-DC01 (Domain Controller)', ip: '10.0.1.10', type: 'server', status: 'online', criticality: 'critical', owner: 'Infrastructure Team', location: 'Rack 1, Data Center A', notes: 'Primary Active Directory Domain Controller' },
-    { id: 'asset-web-01', name: 'PROD-WEB01 (Public Web App)', ip: '10.0.1.25', type: 'server', status: 'warning', criticality: 'high', owner: 'Application Team', location: 'DMZ VLAN 10', notes: 'Customer-facing web portal behind reverse proxy' },
-    { id: 'asset-db-01', name: 'DB-PROD (PostgreSQL Cluster)', ip: '10.0.2.15', type: 'database', status: 'online', criticality: 'critical', owner: 'Data Engineering', location: 'Secure Data VLAN 20', notes: 'Core database cluster with encrypted backups' },
-    { id: 'asset-fw-01', name: 'FW-EDGE-01 (Perimeter Firewall)', ip: '192.168.1.1', type: 'network', status: 'online', criticality: 'critical', owner: 'Network Security', location: 'Border Gateway', notes: 'Edge firewall and VPN termination appliance' },
-    { id: 'asset-ws-04', name: 'WS-SEC-04 (SOC Analyst Station)', ip: '10.0.5.42', type: 'endpoint', status: 'online', criticality: 'medium', owner: 'Security Operations', location: 'SOC Floor Room 302', notes: 'Tier 2 SOC analyst workstation' }
-  ];
-
-  const insertAsset = db.prepare(`
-    INSERT OR REPLACE INTO assets (
-      id, name, ip, type, status, criticality, owner, location, notes
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  for (const a of defaultAssets) {
-    insertAsset.run(a.id, a.name, a.ip, a.type, a.status, a.criticality, a.owner, a.location, a.notes);
-    stats.assetsMigrated++;
-  }
-
-  // Ensure baseline asset vulnerability relationships
-  ensureBaselineAssetVulns(db);
-
-  // 4. Detection Rules Migration (8 Structured AST Rules)
+  // 4. Detection Rules Migration (8 Structured AST Rules for Real Detection)
   const defaultRules = [
     {
       id: 'rule-1',
@@ -1447,61 +1345,13 @@ function migrateFromJSON(db = getDatabase()) {
     stats.rulesMigrated++;
   }
 
-  // 5. Incidents Migration (from incidents.json)
+  // 5. Incidents Migration (Clean: only genuine incidents from incidents.json)
   const incidentsFile = path.join(DATA_DIR, 'incidents.json');
   let incidentsData = [];
   if (fs.existsSync(incidentsFile)) {
     try { incidentsData = JSON.parse(fs.readFileSync(incidentsFile, 'utf8')); } catch (_) {}
   }
-  if (!incidentsData || incidentsData.length === 0) {
-    incidentsData = [
-      {
-        id: 'inc-sql-web01',
-        title: 'SQL Injection Exploitation on PROD-WEB01 (10.0.1.25)',
-        category: 'SQL Injection',
-        severity: 'critical',
-        status: 'open',
-        assignee: 'Priya Verma',
-        description: 'Multi-stage SQL injection detected exploiting CVE-2023-34362. Database error payloads identified in outbound HTTP telemetry.',
-        mitreTactic: 'Initial Access (T1190) -> Exfiltration (T1567)',
-        sourceIp: '45.142.166.72',
-        targetHost: 'PROD-WEB01 (10.0.1.25)',
-        attackChainId: 'chain-sqli-01',
-        createdAt: '2026-02-15T08:30:00.000Z',
-        createdBy: 'NAY Correlation Engine'
-      },
-      {
-        id: 'inc-c2-dc01',
-        title: 'APT28 Cobalt Strike C2 Beaconing from AD-DC01',
-        category: 'Command & Control',
-        severity: 'critical',
-        status: 'investigating',
-        assignee: 'Dr. Vikram Malhotra',
-        description: 'Periodic beaconing to known APT28 C2 IP (194.26.29.112) detected following encoded PowerShell process invocation.',
-        mitreTactic: 'Execution (T1059.001) -> Command & Control (T1071.001)',
-        sourceIp: '194.26.29.112',
-        targetHost: 'AD-DC01 (10.0.1.10)',
-        attackChainId: 'chain-c2-01',
-        createdAt: '2026-02-14T14:20:00.000Z',
-        createdBy: 'NAY Correlation Engine'
-      },
-      {
-        id: 'inc-bf-ws04',
-        title: 'SSH Brute-Force Password Spraying against WS-SEC-04',
-        category: 'Credential Access',
-        severity: 'high',
-        status: 'contained',
-        assignee: 'Aarav Sharma',
-        description: 'Over 14 failed SSH authentication attempts within 30 seconds from suspicious external IP 185.220.101.45.',
-        mitreTactic: 'Credential Access (T1110.001)',
-        sourceIp: '185.220.101.45',
-        targetHost: 'WS-SEC-04 (10.0.5.42)',
-        attackChainId: 'chain-bf-01',
-        createdAt: '2026-02-13T09:15:00.000Z',
-        createdBy: 'NAY Correlation Engine'
-      }
-    ];
-  }
+  if (!incidentsData) incidentsData = [];
 
   const insertInc = db.prepare(`
     INSERT OR REPLACE INTO incidents (

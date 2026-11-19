@@ -449,6 +449,37 @@ setInterval(() => {
   }
 }, 25000);
 
+// Live System & Application Monitoring Engine
+const LiveProber = require('./engine/liveProber');
+const prober = new LiveProber(db, broadcastEvent);
+
+// Automated recurring background health probe (every 60s)
+setInterval(async () => {
+  try {
+    const monitored = db.prepare('SELECT id FROM assets WHERE monitoring_enabled = 1').all();
+    for (const a of monitored) {
+      await prober.probeAndAssessAsset(a.id);
+    }
+  } catch (_) {}
+}, 60000);
+
+// Live Global Threat Intelligence Feed Syncer (CISA KEV + Emerging Threats)
+const ThreatFeedSyncer = require('./engine/threatFeedSyncer');
+const threatSyncer = new ThreatFeedSyncer(db, broadcastEvent);
+
+// Automated live threat intelligence sync on startup & every 6 hours
+setTimeout(() => {
+  threatSyncer.syncAll(50).then(r => {
+    console.log(`[THREAT-SYNC] Live threat intel synced: ${r.totalInserted || 0} indicators ingested.`);
+  }).catch(err => {
+    console.error('[THREAT-SYNC] Initial sync error:', err.message);
+  });
+}, 2000);
+
+setInterval(() => {
+  threatSyncer.syncAll(50).catch(() => {});
+}, 6 * 60 * 60 * 1000);
+
 /* ══════════════════════════════════════════════════════════════
    4. THREAT INTEL ENRICHMENT & CORRELATION ENGINE
    ══════════════════════════════════════════════════════════════ */
@@ -1268,6 +1299,13 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
+      /* ── POST /api/threats/sync (Live Global OSINT Threat Feed Sync) ── */
+      if (pathname === '/api/threats/sync' && req.method === 'POST') {
+        const syncResult = await threatSyncer.syncAll(50);
+        logSecurityEvent('GLOBAL_THREAT_FEED_SYNC', 'info', { inserted: syncResult.totalInserted }, req, authUser);
+        return sendJSON(res, 200, syncResult);
+      }
+
       if (pathname === '/api/threats/search' && req.method === 'GET') {
         const q = parsedUrl.searchParams.get('q') || '';
         const result = threatService.listThreats({ search: q });
@@ -1534,6 +1572,51 @@ const server = http.createServer(async (req, res) => {
         if (!deleted) return sendJSON(res, 404, { error: 'Asset not found.' });
         logSecurityEvent('ASSET_DELETED', 'warning', { id: assetMatch.id }, req, authUser);
         return sendJSON(res, 200, { message: 'Asset deleted.' });
+      }
+
+      /* ── CISO: Connect Monitored Application / Website ── */
+      if (pathname === '/api/systems/connect' && req.method === 'POST') {
+        if (!['ciso', 'security-admin', 'soc-manager'].includes(authUser.role)) {
+          return sendJSON(res, 403, { error: 'Access Denied: Only CISO, SOC Manager, or Security Admin can connect monitored systems.' });
+        }
+        const body = await readBody(req);
+        if (!body.name || !body.name.trim()) return sendJSON(res, 400, { error: 'Application / system name is required.' });
+        if (!body.url && !body.ip) return sendJSON(res, 400, { error: 'Target URL or IP endpoint is required.' });
+
+        const assetData = {
+          name: body.name.trim(),
+          url: (body.url || '').trim(),
+          ip: (body.ip || '').trim(),
+          type: body.type || 'web-app',
+          environment: body.environment || 'Production',
+          criticality: body.criticality || 'high',
+          owner: authUser.organization || 'MIT-ADT Cyber Defense Center',
+          location: body.location || 'Cloud Infrastructure',
+          notes: body.notes || `Connected by ${authUser.fullName} (${authUser.role})`,
+          monitoring_enabled: 1
+        };
+
+        const created = assetService.createAsset(assetData);
+        broadcastEvent('asset_created', created);
+        logSecurityEvent('SYSTEM_CONNECTED_FOR_MONITORING', 'info', { id: created.id, name: created.name, url: created.url }, req, authUser);
+
+        // Run live probe immediately
+        const probeResult = await prober.probeAndAssessAsset(created.id);
+
+        return sendJSON(res, 201, {
+          message: 'System successfully registered and live security probe completed.',
+          asset: probeResult ? probeResult.asset : created,
+          probe: probeResult ? probeResult.probe : null
+        });
+      }
+
+      /* ── Run On-Demand Live Security Audit Probe ── */
+      const probeMatch = matchRoute('/api/assets/:id/probe', pathname);
+      if (probeMatch && req.method === 'POST') {
+        const result = await prober.probeAndAssessAsset(probeMatch.id);
+        if (!result) return sendJSON(res, 404, { error: 'Target system not found.' });
+        logSecurityEvent('LIVE_PROBE_EXECUTED', 'info', { id: probeMatch.id, score: result.probe.securityScore }, req, authUser);
+        return sendJSON(res, 200, { message: 'Live security audit completed.', asset: result.asset, probe: result.probe });
       }
 
       /* ── Correlation Endpoints ── */
@@ -2946,7 +3029,7 @@ const server = http.createServer(async (req, res) => {
     const ext = path.extname(safePath).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
 
-    if (ext === '.html') {
+    if (ext === '.html' || !IS_PROD) {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     } else {
       res.setHeader('Cache-Control', 'public, max-age=86400');

@@ -147,7 +147,7 @@
 </main>
 
 <!-- Load auth.js BEFORE inline script -->
-<script src="assets/js/auth.js"></script>
+<script src="assets/js/auth.js?v=2.5.2"></script>
 <script>
 (function () {
   'use strict';
@@ -257,15 +257,24 @@
     submitBtn.classList.add('loading');
     submitBtn.disabled = true;
 
-    window.NAY.auth.registerUser(data).then(function () {
-      showAlert('Account created successfully! Redirecting to login…', 'success');
-      setTimeout(function () { window.location.href = 'login.html?registered=1'; }, 1800);
-    }).catch(function (err) {
-      showAlert(err.message || 'Registration failed. Please try again.');
-    }).finally(function () {
+    try {
+      if (!window.NAY || !window.NAY.auth || typeof window.NAY.auth.registerUser !== 'function') {
+        throw new Error('Authentication library not loaded. Please refresh the page.');
+      }
+      window.NAY.auth.registerUser(data).then(function () {
+        showAlert('Account created successfully! Redirecting to login…', 'success');
+        setTimeout(function () { window.location.href = 'login.html?registered=1'; }, 1800);
+      }).catch(function (err) {
+        showAlert(err.message || 'Registration failed. Please try again.');
+      }).finally(function () {
+        submitBtn.classList.remove('loading');
+        submitBtn.disabled = false;
+      });
+    } catch (err) {
       submitBtn.classList.remove('loading');
       submitBtn.disabled = false;
-    });
+      showAlert(err.message || 'An unexpected error occurred.');
+    }
   });
 })();
 </script>

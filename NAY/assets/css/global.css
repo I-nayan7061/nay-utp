@@ -8,53 +8,56 @@
 
 /* ---- CSS Custom Properties ---- */
 :root {
-  /* Backgrounds */
-  --bg-primary: #080c18;
-  --bg-secondary: #0d1224;
-  --bg-surface: #111829;
-  --bg-elevated: #172035;
-  --bg-hover: #1c2840;
+  /* Enterprise Slate Backgrounds */
+  --bg-primary: #0a0e17;
+  --bg-secondary: #0f172a;
+  --bg-surface: #151f32;
+  --bg-elevated: #1c2a42;
+  --bg-hover: #233452;
 
-  /* Accent Palette */
-  --cyan: #00d4ff;
-  --cyan-dim: rgba(0, 212, 255, 0.12);
-  --cyan-glow: rgba(0, 212, 255, 0.35);
-  --green: #00ff9d;
-  --green-dim: rgba(0, 255, 157, 0.12);
-  --yellow: #ffd60a;
-  --yellow-dim: rgba(255, 214, 10, 0.12);
-  --red: #ff3c5a;
-  --red-dim: rgba(255, 60, 90, 0.12);
-  --purple: #9b59ff;
-  --purple-dim: rgba(155, 89, 255, 0.12);
-  --orange: #ff7c2a;
-  --orange-dim: rgba(255, 124, 42, 0.12);
+  /* Professional Enterprise Accent Palette */
+  --primary: #3b82f6;
+  --primary-hover: #2563eb;
+  --primary-dim: rgba(59, 130, 246, 0.12);
+  --cyan: #0ea5e9;
+  --cyan-dim: rgba(14, 165, 233, 0.12);
+  --cyan-glow: rgba(14, 165, 233, 0.2);
+  --green: #10b981;
+  --green-dim: rgba(16, 185, 129, 0.12);
+  --yellow: #f59e0b;
+  --yellow-dim: rgba(245, 158, 11, 0.12);
+  --red: #ef4444;
+  --red-dim: rgba(239, 68, 68, 0.12);
+  --purple: #8b5cf6;
+  --purple-dim: rgba(139, 92, 246, 0.12);
+  --orange: #f97316;
+  --orange-dim: rgba(249, 115, 22, 0.12);
 
-  /* Text */
-  --text-primary: #dde6f0;
-  --text-secondary: #8fa3be;
-  --text-muted: #445570;
-  --text-accent: var(--cyan);
+  /* Enterprise High-Contrast Typography */
+  --text-primary: #f8fafc;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --text-accent: var(--primary);
 
-  /* Borders */
-  --border: rgba(0, 212, 255, 0.10);
-  --border-hover: rgba(0, 212, 255, 0.28);
-  --border-strong: rgba(0, 212, 255, 0.22);
+  /* Clean Engineering Borders */
+  --border: rgba(255, 255, 255, 0.08);
+  --border-hover: rgba(255, 255, 255, 0.18);
+  --border-strong: rgba(255, 255, 255, 0.14);
 
-  /* Severity */
-  --sev-critical: #ff3c5a;
-  --sev-high: #ff7c2a;
-  --sev-medium: #ffd60a;
-  --sev-low: #00ff9d;
-  --sev-info: #00d4ff;
+  /* Severity Tokens */
+  --sev-critical: #ef4444;
+  --sev-high: #f97316;
+  --sev-medium: #f59e0b;
+  --sev-low: #10b981;
+  --sev-info: #0ea5e9;
 
-  /* Shadows */
-  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.45);
-  --shadow-md: 0 4px 20px rgba(0, 0, 0, 0.55);
-  --shadow-lg: 0 10px 40px rgba(0, 0, 0, 0.65);
-  --glow-cyan: 0 0 24px rgba(0, 212, 255, 0.22);
-  --glow-red: 0 0 24px rgba(255, 60, 90, 0.28);
-  --glow-green: 0 0 16px rgba(0, 255, 157, 0.22);
+  /* Matte Enterprise Elevation */
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.5);
+  --shadow-lg: 0 12px 36px rgba(0, 0, 0, 0.65);
+  --glow-cyan: 0 0 16px rgba(14, 165, 233, 0.15);
+  --glow-red: 0 0 16px rgba(239, 68, 68, 0.2);
+  --glow-green: 0 0 16px rgba(16, 185, 129, 0.15);
 
   /* Typography */
   --font: 'Inter', system-ui, -apple-system, sans-serif;
@@ -374,26 +377,27 @@ p {
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, var(--cyan), #0099cc);
-  color: #05101f;
-  box-shadow: 0 4px 18px rgba(0, 212, 255, 0.32);
+  background: var(--primary);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
 }
 
 .btn-primary:hover {
-  box-shadow: 0 6px 26px rgba(0, 212, 255, 0.52);
+  background: var(--primary-hover);
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35);
   transform: translateY(-1px);
-  filter: brightness(1.08);
 }
 
 .btn-secondary {
-  background: transparent;
-  color: var(--cyan);
+  background: var(--bg-surface);
+  color: var(--text-primary);
   border: 1px solid var(--border-strong);
 }
 
 .btn-secondary:hover {
-  background: var(--cyan-dim);
-  border-color: var(--cyan);
+  background: var(--bg-hover);
+  border-color: rgba(255, 255, 255, 0.24);
 }
 
 .btn-danger {
@@ -586,14 +590,15 @@ p {
 
 .card:hover {
   border-color: var(--border-hover);
-  box-shadow: var(--glow-cyan);
+  box-shadow: var(--shadow-md);
 }
 
 /* ---- Table ---- */
 .table-wrap {
   overflow-x: auto;
-  border-radius: var(--r-lg);
+  border-radius: var(--r-md);
   border: 1px solid var(--border);
+  background: var(--bg-surface);
 }
 
 table {
@@ -602,24 +607,24 @@ table {
 }
 
 thead tr {
-  background: var(--bg-surface);
+  background: var(--bg-secondary);
   border-bottom: 1px solid var(--border);
 }
 
 th {
-  padding: 0.7rem 1rem;
+  padding: 0.75rem 1rem;
   text-align: left;
   font-size: 0.72rem;
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.07em;
+  letter-spacing: 0.06em;
   color: var(--text-muted);
 }
 
 td {
   padding: 0.85rem 1rem;
   font-size: 0.875rem;
-  border-bottom: 1px solid rgba(0, 212, 255, 0.045);
+  border-bottom: 1px solid var(--border);
 }
 
 tbody tr {

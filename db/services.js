@@ -552,18 +552,30 @@ const assetService = {
     const now = new Date().toISOString();
 
     db.prepare(`
-      INSERT INTO assets (id, name, ip, type, status, criticality, owner, location, notes, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO assets (
+        id, name, ip, type, status, criticality, owner, location, notes,
+        url, environment, last_status_code, last_latency_ms, last_checked_at,
+        security_score, security_issues, monitoring_enabled, created_at, updated_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       data.name,
       data.ip || null,
-      data.type || 'server',
+      data.type || 'web-app',
       data.status || 'online',
       data.criticality || 'medium',
       data.owner || null,
       data.location || null,
       data.notes || null,
+      data.url || null,
+      data.environment || 'Production',
+      data.last_status_code !== undefined ? data.last_status_code : null,
+      data.last_latency_ms !== undefined ? data.last_latency_ms : null,
+      data.last_checked_at || null,
+      data.security_score !== undefined ? data.security_score : 100,
+      typeof data.security_issues === 'object' ? JSON.stringify(data.security_issues) : (data.security_issues || '[]'),
+      data.monitoring_enabled !== undefined ? (data.monitoring_enabled ? 1 : 0) : 1,
       now,
       now
     );
@@ -580,7 +592,9 @@ const assetService = {
     db.prepare(`
       UPDATE assets SET
         name = ?, ip = ?, type = ?, status = ?, criticality = ?,
-        owner = ?, location = ?, notes = ?, updated_at = ?
+        owner = ?, location = ?, notes = ?, url = ?, environment = ?,
+        last_status_code = ?, last_latency_ms = ?, last_checked_at = ?,
+        security_score = ?, security_issues = ?, monitoring_enabled = ?, updated_at = ?
       WHERE id = ?
     `).run(
       data.name || existing.name,
@@ -591,6 +605,14 @@ const assetService = {
       data.owner !== undefined ? data.owner : existing.owner,
       data.location !== undefined ? data.location : existing.location,
       data.notes !== undefined ? data.notes : existing.notes,
+      data.url !== undefined ? data.url : existing.url,
+      data.environment !== undefined ? data.environment : existing.environment,
+      data.last_status_code !== undefined ? data.last_status_code : existing.last_status_code,
+      data.last_latency_ms !== undefined ? data.last_latency_ms : existing.last_latency_ms,
+      data.last_checked_at !== undefined ? data.last_checked_at : existing.last_checked_at,
+      data.security_score !== undefined ? data.security_score : existing.security_score,
+      typeof data.security_issues === 'object' ? JSON.stringify(data.security_issues) : (data.security_issues !== undefined ? data.security_issues : existing.security_issues),
+      data.monitoring_enabled !== undefined ? (data.monitoring_enabled ? 1 : 0) : existing.monitoring_enabled,
       now,
       id
     );

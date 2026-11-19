@@ -8,122 +8,6 @@ window.NAY = window.NAY || {};
 
 (function () {
   var FEED_KEY = 'nay_threat_feed';
-
-  var CURATED_BENCHMARK_FEED = [
-    {
-      id: 'threat-cve-2024-21887',
-      type: 'Command Injection',
-      severity: 'critical',
-      iocType: 'IP Address',
-      ioc: '185.220.101.45',
-      actor: 'Volt Typhoon',
-      cve: 'CVE-2024-21887',
-      protocol: 'HTTPS',
-      origin: 'China',
-      confidence: 94,
-      port: 443,
-      timestamp: new Date(Date.now() - 45 * 60000).toISOString(),
-      status: 'Active',
-      description: 'Web shell injection attempt targeting edge VPN appliances.'
-    },
-    {
-      id: 'threat-cve-2023-34362',
-      type: 'SQL Injection',
-      severity: 'critical',
-      iocType: 'Domain',
-      ioc: 'edge-auth-telemetry.com',
-      actor: 'LockBit 3.0',
-      cve: 'CVE-2023-34362',
-      protocol: 'HTTPS',
-      origin: 'Russia',
-      confidence: 98,
-      port: 443,
-      timestamp: new Date(Date.now() - 110 * 60000).toISOString(),
-      status: 'Active',
-      description: 'Automated data exfiltration query targeting unpatched file transfer endpoints.'
-    },
-    {
-      id: 'threat-c2-cobalt',
-      type: 'C2 Beacon',
-      severity: 'high',
-      iocType: 'IP Address',
-      ioc: '194.26.29.112',
-      actor: 'APT28',
-      cve: 'CVE-2023-38831',
-      protocol: 'TCP',
-      origin: 'Russia',
-      confidence: 88,
-      port: 8080,
-      timestamp: new Date(Date.now() - 210 * 60000).toISOString(),
-      status: 'Active',
-      description: 'Periodic beaconing behavior matching Cobalt Strike malleable C2 profile.'
-    },
-    {
-      id: 'threat-bruteforce-ssh',
-      type: 'Brute Force',
-      severity: 'high',
-      iocType: 'IP Address',
-      ioc: '45.142.166.72',
-      actor: 'Unknown',
-      cve: 'CVE-2024-6387',
-      protocol: 'SSH',
-      origin: 'Romania',
-      confidence: 85,
-      port: 22,
-      timestamp: new Date(Date.now() - 360 * 60000).toISOString(),
-      status: 'Contained',
-      description: 'Distributed credential stuffing targeting administrative jump hosts.'
-    },
-    {
-      id: 'threat-phishing-harvest',
-      type: 'Phishing',
-      severity: 'medium',
-      iocType: 'URL',
-      ioc: 'https://login-verify-mit-auth.net/sso/login',
-      actor: 'FIN7',
-      cve: 'CVE-2023-23397',
-      protocol: 'HTTPS',
-      origin: 'Iran',
-      confidence: 91,
-      port: 443,
-      timestamp: new Date(Date.now() - 540 * 60000).toISOString(),
-      status: 'Contained',
-      description: 'Cloned corporate Single Sign-On landing page harvesting credentials.'
-    },
-    {
-      id: 'threat-ransom-canary',
-      type: 'Ransomware',
-      severity: 'critical',
-      iocType: 'File Hash (SHA-256)',
-      ioc: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
-      actor: 'REvil',
-      cve: 'CVE-2022-30190',
-      protocol: 'SMB',
-      origin: 'North Korea',
-      confidence: 96,
-      port: 445,
-      timestamp: new Date(Date.now() - 720 * 60000).toISOString(),
-      status: 'Monitoring',
-      description: 'Shadow copy deletion and bulk file renaming signature detected.'
-    },
-    {
-      id: 'threat-port-scanner',
-      type: 'Port Scan',
-      severity: 'low',
-      iocType: 'IP Address',
-      ioc: '89.248.165.138',
-      actor: 'Unknown',
-      cve: 'N/A',
-      protocol: 'TCP',
-      origin: 'Brazil',
-      confidence: 72,
-      port: 3389,
-      timestamp: new Date(Date.now() - 960 * 60000).toISOString(),
-      status: 'Contained',
-      description: 'Automated internet-wide vulnerability scanner probing RDP port 3389.'
-    }
-  ];
-
   var feedCache = [];
 
   function mapIndicator(t) {
@@ -148,10 +32,10 @@ window.NAY = window.NAY || {};
   function getLocalFallback() {
     try {
       var raw = localStorage.getItem(FEED_KEY);
-      if (!raw) return CURATED_BENCHMARK_FEED.slice();
+      if (!raw) return [];
       return JSON.parse(raw);
     } catch {
-      return CURATED_BENCHMARK_FEED.slice();
+      return [];
     }
   }
 
@@ -273,10 +157,40 @@ window.NAY = window.NAY || {};
 
     var refreshBtn = document.getElementById('tf-refresh');
     if (refreshBtn) {
-      refreshBtn.onclick = function () {
+      refreshBtn.onclick = async function () {
+        await loadFeedFromAPI();
         allEntries = loadFeed();
         applyFilters();
-        window.showToast('Threat intelligence feed synchronized', 'info', 2000);
+        if (window.showToast) window.showToast('Threat intelligence feed synchronized', 'info', 2000);
+      };
+    }
+
+    var syncLiveBtn = document.getElementById('tf-sync-live');
+    if (syncLiveBtn) {
+      syncLiveBtn.onclick = async function () {
+        syncLiveBtn.disabled = true;
+        var origHtml = syncLiveBtn.innerHTML;
+        syncLiveBtn.innerHTML = '<span>⏳ Syncing CISA & ET...</span>';
+        if (window.showToast) window.showToast('Connecting to CISA KEV & Emerging Threats live feeds...', 'info', 3000);
+
+        try {
+          var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+            ? window.NAY.auth.authFetch
+            : fetch;
+          var res = await fetchFn('/api/threats/sync', { method: 'POST' });
+          var data = await res.json().catch(function () { return {}; });
+          if (res.ok) {
+            if (window.showToast) window.showToast('✅ Live OSINT Synced: ' + (data.totalInserted || 0) + ' active indicators updated.', 'success', 4500);
+            await loadFeedFromAPI();
+          } else {
+            if (window.showToast) window.showToast('Sync error: ' + (data.error || 'Request failed'), 'error');
+          }
+        } catch (err) {
+          if (window.showToast) window.showToast('Network error during sync: ' + err.message, 'error');
+        } finally {
+          syncLiveBtn.disabled = false;
+          syncLiveBtn.innerHTML = origHtml;
+        }
       };
     }
   }

@@ -8,24 +8,15 @@ window.NAY = window.NAY || {};
 
 (function () {
   var ASSETS_KEY = 'nay_assets';
-
-  var DEFAULT_ASSETS = [
-    { id: 'asset-dc-01', name: 'AD-DC01 (Domain Controller)', ip: '10.0.1.10', type: 'server', status: 'online', notes: 'Primary Active Directory Domain Controller', createdAt: '2026-01-01T00:00:00.000Z' },
-    { id: 'asset-web-01', name: 'PROD-WEB01 (Public Web App)', ip: '10.0.1.25', type: 'server', status: 'warning', notes: 'Customer-facing web portal behind reverse proxy', createdAt: '2026-01-01T00:00:00.000Z' },
-    { id: 'asset-db-01', name: 'DB-PROD (PostgreSQL Cluster)', ip: '10.0.2.15', type: 'server', status: 'online', notes: 'Core database cluster with encrypted backups', createdAt: '2026-01-01T00:00:00.000Z' },
-    { id: 'asset-fw-01', name: 'FW-EDGE-01 (Perimeter Firewall)', ip: '192.168.1.1', type: 'network', status: 'online', notes: 'Edge firewall and VPN termination appliance', createdAt: '2026-01-01T00:00:00.000Z' },
-    { id: 'asset-ws-04', name: 'WS-SEC-04 (SOC Analyst Station)', ip: '10.0.5.42', type: 'endpoint', status: 'online', notes: 'Tier 2 SOC analyst workstation', createdAt: '2026-01-01T00:00:00.000Z' }
-  ];
-
   var assetCache = [];
 
   function getLocalFallback() {
     try {
       var raw = localStorage.getItem(ASSETS_KEY);
-      if (!raw) return DEFAULT_ASSETS.slice();
+      if (!raw) return [];
       return JSON.parse(raw);
     } catch {
-      return DEFAULT_ASSETS.slice();
+      return [];
     }
   }
 
@@ -139,25 +130,59 @@ window.NAY = window.NAY || {};
 
     container.innerHTML = filtered.map(function (a) {
       var risk = calcRisk(a);
-      return '<div class="card asset-card">' +
-        '<div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:var(--sp-4)">' +
-        '<div style="display:flex;align-items:center;gap:var(--sp-3)">' +
-        '<div style="width:44px;height:44px;border-radius:var(--r-lg);background:var(--bg-elevated);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:1.3rem">' + (TYPE_ICONS[a.type]||'📦') + '</div>' +
-        '<div><div style="font-weight:700;font-size:0.9rem">' + escHtml(a.name) + '</div><div style="font-size:0.72rem;color:var(--text-muted);text-transform:capitalize">' + a.type + '</div></div>' +
+      var issues = [];
+      try { issues = typeof a.security_issues === 'string' ? JSON.parse(a.security_issues || '[]') : (a.security_issues || []); } catch (_) {}
+      
+      var statusColor = a.status === 'online' ? 'var(--green)' : (a.status === 'warning' ? 'var(--yellow)' : 'var(--red)');
+      var latencyBadge = (a.last_latency_ms !== null && a.last_latency_ms !== undefined) ? (a.last_latency_ms + 'ms') : '—';
+      var statusCodeBadge = a.last_status_code ? ('HTTP ' + a.last_status_code) : (a.status === 'critical' ? 'UNREACHABLE' : 'PENDING');
+      var scoreVal = (a.security_score !== null && a.security_score !== undefined) ? a.security_score : (100 - risk);
+
+      return '<div class="card asset-card" style="display:flex;flex-direction:column;justify-content:space-between;border-top:3px solid ' + statusColor + ';">' +
+        '<div>' +
+          '<div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:var(--sp-3)">' +
+            '<div style="display:flex;align-items:center;gap:var(--sp-3)">' +
+              '<div style="width:40px;height:40px;border-radius:var(--r-md);background:var(--bg-elevated);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:1.2rem">' + (TYPE_ICONS[a.type]||'🌐') + '</div>' +
+              '<div>' +
+                '<div style="font-weight:700;font-size:0.92rem;color:var(--text-primary)">' + escHtml(a.name) + '</div>' +
+                '<div style="font-size:0.72rem;color:var(--text-muted);text-transform:capitalize">' + escHtml(a.environment || 'Production') + ' · ' + (a.type || 'web-app') + '</div>' +
+              '</div>' +
+            '</div>' +
+            '<div style="display:flex;gap:4px">' +
+              '<button class="btn btn-sm btn-secondary" onclick="window.NAY.assets.probeAsset(\'' + a.id + '\')" title="Run Live Security & Latency Audit" style="padding:4px 8px;font-size:0.72rem;">⚡ Audit</button>' +
+              '<button class="btn btn-sm btn-ghost" onclick="window.NAY.assets.editAsset(\'' + a.id + '\')" title="Edit" style="padding:4px 6px;">✏️</button>' +
+              '<button class="btn btn-sm btn-ghost" onclick="window.NAY.assets.deleteAsset(\'' + a.id + '\')" title="Delete" style="padding:4px 6px;color:var(--red);">🗑️</button>' +
+            '</div>' +
+          '</div>' +
+
+          (a.url ? '<div style="font-family:var(--mono);font-size:0.75rem;margin-bottom:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"><a href="' + escHtml(a.url) + '" target="_blank" rel="noopener" style="color:var(--cyan);text-decoration:none;">🔗 ' + escHtml(a.url) + '</a></div>' : '<div style="font-family:var(--mono);font-size:0.75rem;color:var(--text-secondary);margin-bottom:8px;">' + escHtml(a.ip || 'Internal IP') + '</div>') +
+
+          '<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px;background:var(--bg-surface);border-radius:var(--r-md);margin-bottom:10px;border:1px solid var(--border);">' +
+            '<div style="display:flex;align-items:center;gap:6px;">' +
+              '<span class="dot ' + (STATUS_MAP[a.status]||'dot-muted') + '"></span>' +
+              '<span style="font-size:0.78rem;font-weight:600;color:' + statusColor + ';text-transform:uppercase;">' + escHtml(statusCodeBadge) + '</span>' +
+            '</div>' +
+            '<div style="font-family:var(--mono);font-size:0.75rem;color:var(--text-secondary);">Latency: <strong style="color:var(--text-primary)">' + latencyBadge + '</strong></div>' +
+          '</div>' +
+
+          '<div>' +
+            '<div style="display:flex;justify-content:space-between;margin-bottom:4px">' +
+              '<span style="font-size:0.72rem;color:var(--text-muted)">Security Posture Score</span>' +
+              '<span style="font-size:0.75rem;color:' + (scoreVal >= 75 ? 'var(--green)' : (scoreVal >= 50 ? 'var(--yellow)' : 'var(--red)')) + ';font-weight:700">' + scoreVal + '/100</span>' +
+            '</div>' +
+            '<div style="height:4px;background:var(--bg-elevated);border-radius:var(--r-full);overflow:hidden">' +
+              '<div style="height:100%;width:' + scoreVal + '%;background:' + (scoreVal >= 75 ? 'var(--green)' : (scoreVal >= 50 ? 'var(--yellow)' : 'var(--red)')) + ';border-radius:var(--r-full);"></div>' +
+            '</div>' +
+          '</div>' +
+
+          (issues.length > 0 ? '<div style="font-size:0.7rem;color:var(--yellow);margin-top:8px;line-height:1.3;">⚠️ ' + escHtml(issues[0]) + (issues.length > 1 ? ' (+' + (issues.length - 1) + ' more)' : '') + '</div>' : '') +
         '</div>' +
-        '<div style="display:flex;gap:6px">' +
-        '<button class="btn btn-sm btn-ghost" onclick="window.NAY.assets.editAsset(\'' + a.id + '\')" title="Edit">✏️</button>' +
-        '<button class="btn btn-sm btn-danger" onclick="window.NAY.assets.deleteAsset(\'' + a.id + '\')" title="Delete">🗑️</button>' +
-        '</div></div>' +
-        '<div style="font-family:var(--mono);font-size:0.78rem;color:var(--text-secondary);margin-bottom:var(--sp-3)">' + escHtml(a.ip||'—') + '</div>' +
-        '<div style="display:flex;align-items:center;gap:var(--sp-2);margin-bottom:var(--sp-4)">' +
-        '<span class="dot ' + (STATUS_MAP[a.status]||'dot-muted') + '"></span>' +
-        '<span style="font-size:0.78rem;color:var(--text-secondary);text-transform:capitalize">' + a.status + '</span>' +
+
+        '<div style="font-size:0.68rem;color:var(--text-muted);margin-top:12px;display:flex;justify-content:space-between;border-top:1px solid var(--border);padding-top:6px;">' +
+          '<span>Checked ' + (a.last_checked_at ? formatDate(a.last_checked_at) : 'Just now') + '</span>' +
+          '<span>Tier: ' + escHtml(a.criticality || 'Normal') + '</span>' +
         '</div>' +
-        '<div><div style="display:flex;justify-content:space-between;margin-bottom:4px"><span style="font-size:0.72rem;color:var(--text-muted)">Risk Score</span><span style="font-size:0.72rem;color:' + riskColor(risk) + ';font-weight:600">' + risk + '</span></div>' +
-        '<div style="height:4px;background:var(--bg-elevated);border-radius:var(--r-full);overflow:hidden"><div style="height:100%;width:' + risk + '%;background:' + riskColor(risk) + ';border-radius:var(--r-full);transition:width 0.5s ease"></div></div></div>' +
-        '<div style="font-size:0.7rem;color:var(--text-muted);margin-top:var(--sp-3)">Added ' + formatDate(a.createdAt) + '</div>' +
-        '</div>';
+      '</div>';
     }).join('');
   }
 
@@ -169,15 +194,17 @@ window.NAY = window.NAY || {};
     var titleEl = document.getElementById('asset-modal-title');
     var errEl   = document.getElementById('asset-err');
     if (!overlay || !form) return;
-    if (titleEl) titleEl.textContent = asset ? 'Edit Asset' : 'Add Asset';
+    if (titleEl) titleEl.textContent = asset ? 'Edit Monitored System' : 'Connect Target Website / Application';
     form.reset();
     if (errEl) errEl.textContent = '';
     if (asset) {
-      form.elements['asset-name'].value   = asset.name;
-      form.elements['asset-ip'].value     = asset.ip || '';
-      form.elements['asset-type'].value   = asset.type;
-      form.elements['asset-status'].value = asset.status;
-      form.elements['asset-notes'].value  = asset.notes || '';
+      if (form.elements['asset-name']) form.elements['asset-name'].value = asset.name || '';
+      if (form.elements['asset-url']) form.elements['asset-url'].value = asset.url || '';
+      if (form.elements['asset-ip']) form.elements['asset-ip'].value = asset.ip || '';
+      if (form.elements['asset-type']) form.elements['asset-type'].value = asset.type || 'web-app';
+      if (form.elements['asset-env']) form.elements['asset-env'].value = asset.environment || 'Production';
+      if (form.elements['asset-crit']) form.elements['asset-crit'].value = asset.criticality || 'high';
+      if (form.elements['asset-notes']) form.elements['asset-notes'].value = asset.notes || '';
     }
     overlay.classList.add('open');
     setTimeout(function () { var el = form.elements['asset-name']; if (el) el.focus(); }, 50);
@@ -194,21 +221,28 @@ window.NAY = window.NAY || {};
     var form   = e.target;
     var errEl  = document.getElementById('asset-err');
     var name   = form.elements['asset-name'].value.trim();
-    var ip     = form.elements['asset-ip'].value.trim();
-    if (!name) { if (errEl) errEl.textContent = 'Asset name is required.'; return; }
-    if (ip && !/^(\d{1,3}\.){3}\d{1,3}$|^[a-zA-Z0-9\-.]+$/.test(ip)) { if (errEl) errEl.textContent = 'Enter a valid IP address or hostname.'; return; }
+    var url    = form.elements['asset-url'] ? form.elements['asset-url'].value.trim() : '';
+    var ip     = form.elements['asset-ip'] ? form.elements['asset-ip'].value.trim() : '';
+
+    if (!name) { if (errEl) errEl.textContent = 'Application / system name is required.'; return; }
+    if (!url && !ip) { if (errEl) errEl.textContent = 'Target URL or IP endpoint is required.'; return; }
 
     var payload = {
       name: name,
+      url: url,
       ip: ip,
-      type: form.elements['asset-type'].value,
-      status: form.elements['asset-status'].value,
-      notes: form.elements['asset-notes'].value.trim()
+      type: form.elements['asset-type'] ? form.elements['asset-type'].value : 'web-app',
+      environment: form.elements['asset-env'] ? form.elements['asset-env'].value : 'Production',
+      criticality: form.elements['asset-crit'] ? form.elements['asset-crit'].value : 'high',
+      notes: form.elements['asset-notes'] ? form.elements['asset-notes'].value.trim() : ''
     };
 
     var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
       ? window.NAY.auth.authFetch
       : fetch;
+
+    var saveBtn = document.getElementById('btn-save-asset');
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Connecting & Probing...'; }
 
     try {
       if (editingId) {
@@ -218,30 +252,52 @@ window.NAY = window.NAY || {};
           body: JSON.stringify(payload)
         });
         if (res.ok) {
-          window.showToast('Asset updated in database', 'success');
+          window.showToast('System configuration updated.', 'success');
         } else {
-          var data = await res.json().catch(function () { return {}; });
-          window.showToast(data.error || 'Update failed', 'error');
+          var errData = await res.json().catch(function () { return {}; });
+          window.showToast(errData.error || 'Update failed', 'error');
         }
       } else {
-        var res = await fetchFn('/api/assets', {
+        var res = await fetchFn('/api/systems/connect', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
+        var data = await res.json().catch(function () { return {}; });
         if (res.ok) {
-          window.showToast('Asset created in database', 'success');
+          window.showToast('Application successfully connected and initial probe executed!', 'success');
         } else {
-          var data = await res.json().catch(function () { return {}; });
-          window.showToast(data.error || 'Creation failed', 'error');
+          window.showToast(data.error || 'Connection failed', 'error');
         }
       }
       await loadAssetsFromAPI();
+      closeAssetModal();
     } catch (err) {
       window.showToast('Communication error: ' + err.message, 'error');
+    } finally {
+      if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Connect & Probe Now'; }
     }
+  }
 
-    closeAssetModal();
+  /* ── Live On-Demand Probe ── */
+  async function probeAsset(id) {
+    var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+      ? window.NAY.auth.authFetch
+      : fetch;
+    try {
+      window.showToast('Executing live security & SLA audit...', 'info');
+      var res = await fetchFn('/api/assets/' + id + '/probe', { method: 'POST' });
+      var data = await res.json().catch(function () { return {}; });
+      if (res.ok) {
+        var p = data.probe || {};
+        window.showToast('Audit complete: Score ' + (p.securityScore || 100) + '/100 (' + (p.latencyMs || 0) + 'ms)', p.status === 'critical' ? 'error' : 'success');
+        await loadAssetsFromAPI();
+      } else {
+        window.showToast(data.error || 'Probe failed', 'error');
+      }
+    } catch (err) {
+      window.showToast('Probe error: ' + err.message, 'error');
+    }
   }
 
   /* ── Global API (called from inline onclick) ── */
@@ -356,6 +412,8 @@ window.NAY = window.NAY || {};
 
   window.NAY.assets = {
     initAssets: initAssets,
+    openConnectModal: function () { openAssetModal(null); },
+    probeAsset: probeAsset,
     editAsset: editAsset,
     deleteAsset: deleteAsset,
     getAssetRisk: getAssetRisk,

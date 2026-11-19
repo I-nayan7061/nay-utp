@@ -342,6 +342,14 @@ window.NAY = window.NAY || {};
           window.showToast('🛡️ SOAR Response: ' + soar.result, 'success', 5000);
         } catch (err) {}
       });
+
+      evtSource.addEventListener('threat_feed_updated', function (e) {
+        try {
+          var p = JSON.parse(e.data);
+          window.showToast('🛡️ ' + (p.message || 'Threat feed updated with live OSINT data'), 'info', 4500);
+          window.dispatchEvent(new CustomEvent('threatfeed:changed'));
+        } catch (err) {}
+      });
     } catch (e) {
       console.warn('[SSE] EventSource init failed:', e);
     }

@@ -51,10 +51,11 @@
 }
 .nav-item:hover { color: var(--text-primary); background: var(--bg-hover); }
 .nav-item.active {
-  color: var(--cyan); background: var(--cyan-dim);
-  border: 1px solid rgba(0,212,255,0.15);
+  color: var(--text-primary); background: var(--primary-dim);
+  border: 1px solid rgba(59, 130, 246, 0.25);
+  font-weight: 600;
 }
-.nav-item.active .nav-icon { color: var(--cyan); }
+.nav-item.active .nav-icon { color: var(--primary); }
 .nav-item .nav-icon { width: 18px; height: 18px; flex-shrink: 0; }
 .nav-item .nav-label { overflow: hidden; transition: opacity var(--t-base), width var(--t-base); }
 .sidebar.collapsed .nav-item .nav-label { opacity: 0; width: 0; }

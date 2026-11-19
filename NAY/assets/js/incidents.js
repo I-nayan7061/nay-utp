@@ -8,52 +8,15 @@ window.NAY = window.NAY || {};
 
 (function () {
   var INCIDENTS_KEY = 'nay_incidents';
-
-  var DEFAULT_INCIDENTS = [
-    {
-      id: 'inc-sql-web01',
-      title: 'SQL Injection Exploitation on PROD-WEB01 (10.0.1.25)',
-      category: 'SQL Injection',
-      severity: 'critical',
-      status: 'open',
-      assignee: 'Priya Verma',
-      description: 'High-frequency UNION SELECT payload injections detected on public web portal (10.0.1.25) associated with CVE-2023-34362. Database connection pooled in containment mode.',
-      createdAt: new Date(Date.now() - 75 * 60000).toISOString(),
-      createdBy: 'Priya Verma'
-    },
-    {
-      id: 'inc-ssh-dc01',
-      title: 'Unauthorized SSH Brute Force Attacks against AD-DC01 (10.0.1.10)',
-      category: 'Brute Force',
-      severity: 'high',
-      status: 'investigating',
-      assignee: 'Aarav Sharma',
-      description: 'Multiple failed authentication attempts detected on Domain Controller (10.0.1.10) originating from external IP 45.142.166.72. Automated firewall blocking engaged.',
-      createdAt: new Date(Date.now() - 140 * 60000).toISOString(),
-      createdBy: 'Aarav Sharma'
-    },
-    {
-      id: 'inc-c2-fwedge',
-      title: 'Suspicious Outbound C2 Traffic from FW-EDGE-01 (192.168.1.1)',
-      category: 'Network Intrusion',
-      severity: 'high',
-      status: 'contained',
-      assignee: 'Rohan Deshmukh',
-      description: 'Periodic beaconing to known Cobalt Strike infrastructure (194.26.29.112) detected on perimeter firewall (192.168.1.1). Outbound traffic blocked by egress security policy.',
-      createdAt: new Date(Date.now() - 250 * 60000).toISOString(),
-      createdBy: 'Rohan Deshmukh'
-    }
-  ];
-
   var incidentCache = [];
 
   function getLocalFallback() {
     try {
       var raw = localStorage.getItem(INCIDENTS_KEY);
-      if (!raw) return DEFAULT_INCIDENTS.slice();
+      if (!raw) return [];
       return JSON.parse(raw);
     } catch {
-      return DEFAULT_INCIDENTS.slice();
+      return [];
     }
   }
 

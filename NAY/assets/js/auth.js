@@ -304,13 +304,7 @@ window.NAY = window.NAY || {};
       return data;
     }
 
-    // Local fallback
-    const raw = localStorage.getItem(USERS_KEY);
-    const users = raw ? JSON.parse(raw) : DEFAULT_USERS.slice();
-    const user = users.find(u => u.id === userId);
-    if (!user) throw new Error('User not found.');
-    user.passwordHash = await hashPassword(newPassword);
-    localStorage.setItem(USERS_KEY, JSON.stringify(users));
+    throw new Error('Server connection required to update password.');
   }
 
   /* ── Session Management API ── */
@@ -378,7 +372,6 @@ window.NAY = window.NAY || {};
     getActiveSessions,
     revokeSession,
     getAuditLogs,
-    getSecurityStatus,
-    DEFAULT_USERS
+    getSecurityStatus
   };
 })();

@@ -119,7 +119,7 @@
   </form>
 </main>
 
-<script src="assets/js/auth.js"></script>
+<script src="assets/js/auth.js?v=2.5.2"></script>
 <script>
 (function () {
   'use strict';
@@ -204,22 +204,31 @@
     submitBtn.classList.add('loading');
     submitBtn.disabled = true;
 
-    window.NAY.auth.loginUser(email, password).then(function () {
-      if (remember) localStorage.setItem('nay_remember_email', email);
-      else localStorage.removeItem('nay_remember_email');
-      window.location.href = 'dashboard.html';
-    }).catch(function (err) {
-      var msg = err.message || 'Authentication failed.';
-      showAlert(msg);
-      var lockMatch = msg.match(/(\d+)s/);
-      if (lockMatch && msg.toLowerCase().includes('lock')) {
-        showLockout(parseInt(lockMatch[1]) || 30);
-      } else {
-        submitBtn.disabled = false;
+    try {
+      if (!window.NAY || !window.NAY.auth || typeof window.NAY.auth.loginUser !== 'function') {
+        throw new Error('Authentication library not loaded. Please refresh the page.');
       }
-    }).finally(function () {
+      window.NAY.auth.loginUser(email, password).then(function () {
+        if (remember) localStorage.setItem('nay_remember_email', email);
+        else localStorage.removeItem('nay_remember_email');
+        window.location.href = 'dashboard.html';
+      }).catch(function (err) {
+        var msg = err.message || 'Authentication failed.';
+        showAlert(msg);
+        var lockMatch = msg.match(/(\d+)s/);
+        if (lockMatch && msg.toLowerCase().includes('lock')) {
+          showLockout(parseInt(lockMatch[1]) || 30);
+        } else {
+          submitBtn.disabled = false;
+        }
+      }).finally(function () {
+        submitBtn.classList.remove('loading');
+      });
+    } catch (err) {
       submitBtn.classList.remove('loading');
-    });
+      submitBtn.disabled = false;
+      showAlert(err.message || 'An unexpected error occurred during login.');
+    }
   });
 })();
 </script>
