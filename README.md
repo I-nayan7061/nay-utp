@@ -8,7 +8,7 @@
 ![Framework](https://img.shields.io/badge/framework-MITRE%20ATT%26CK%20v14-orange?style=for-the-badge)
 ![Security](https://img.shields.io/badge/security-Zero--Trust%20RBAC%20%2B%20PBKDF2-critical?style=for-the-badge)
 ![Deployment](https://img.shields.io/badge/deploy-Render%20Ready-46e3b7?style=for-the-badge&logo=render)
-![Institution](https://img.shields.io/badge/MIT--ADT-School%20of%20Computing-red?style=for-the-badge)
+![Platform Type](https://img.shields.io/badge/platform-SIEM%20%7C%20SOAR%20%7C%20TIP-purple?style=for-the-badge)
 
 <p align="center">
   <strong>An enterprise-grade, zero-dependency autonomous cybersecurity intelligence platform integrating multi-source event telemetry, AST-driven detection, STIX 2.1 threat intelligence, graph-based attack path anticipation, and controlled SOAR remediation.</strong>
@@ -24,7 +24,7 @@
 
 Modern Security Operations Centers (SOCs) face escalating challenges: fragmented telemetry across disconnected security tools, alert fatigue from uncontextualized alarms, delayed detection resulting in extended Mean Time to Detect (MTTD), and disjointed manual workflows that slow Mean Time to Respond (MTTR).
 
-**NAY UTP (SENTIQ)** is an autonomous, full-stack cybersecurity defense and response platform developed at **MIT School of Computing, MIT-ADT University**. The platform provides an end-to-end operational pipeline that normalizes raw telemetry, evaluates threats with an Abstract Syntax Tree (AST) detection rule engine, enriches IOCs with MITRE ATT&CK® v14 and STIX 2.1 frameworks, anticipates emerging attack paths using predictive heuristics, and executes controlled, verifiable SOAR playbooks.
+**NAY UTP (SENTIQ)** is an autonomous, enterprise-grade cybersecurity defense and unified operations platform engineered for modern Security Operations Centers (SOCs). The platform provides an end-to-end operational pipeline that normalizes heterogeneous telemetry, evaluates threats with a high-throughput Abstract Syntax Tree (AST) detection rule engine, enriches IOCs with MITRE ATT&CK® v14 and STIX 2.1 frameworks, anticipates emerging attack paths using predictive heuristics, and executes controlled, verifiable SOAR playbooks.
 
 ---
 
