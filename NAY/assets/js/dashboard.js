@@ -150,56 +150,43 @@ window.NAY = window.NAY || {};
      NOTIFICATIONS
   ────────────────────────────────────────────── */
   var NOTIFS_KEY = 'nay_notifications';
+  var notifsCache = [];
 
   function getPlatformNotifications() {
+    if (notifsCache && notifsCache.length > 0) return notifsCache;
     var stored = localStorage.getItem(NOTIFS_KEY);
     if (stored) { try { return JSON.parse(stored); } catch { } }
+    return [
+      { id: 'notif-baseline', type: 'info', title: 'Platform Online & Monitoring', body: 'Database-backed security telemetry ingestion active.', time: new Date().toISOString(), read: true }
+    ];
+  }
 
-    var notifs = [];
-    var feed = [];
-    var incidents = [];
-    try { feed = JSON.parse(localStorage.getItem('nay_threat_feed') || '[]'); } catch (e) {}
-    try { incidents = JSON.parse(localStorage.getItem('nay_incidents') || '[]'); } catch (e) {}
-
-    feed.forEach(function (t) {
-      if (t.status === 'Active' && (t.severity === 'critical' || t.severity === 'high')) {
-        notifs.push({
-          id: 'notif-tf-' + t.id,
-          type: t.severity,
-          title: t.severity.toUpperCase() + ': ' + t.type,
-          body: 'Threat indicator ' + t.ioc + ' detected (' + t.actor + '). Confidence: ' + t.confidence + '%.',
-          time: t.timestamp,
-          read: false
-        });
+  async function loadNotificationsFromAPI() {
+    try {
+      var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+        ? window.NAY.auth.authFetch
+        : fetch;
+      var res = await fetchFn('/api/notifications');
+      if (res.ok) {
+        var data = await res.json();
+        if (data && Array.isArray(data.notifications)) {
+          notifsCache = data.notifications.map(function (n) {
+            return {
+              id: n.id,
+              type: n.type || 'info',
+              title: n.title,
+              body: n.message,
+              time: n.created_at,
+              read: !!n.is_read
+            };
+          });
+          try { localStorage.setItem(NOTIFS_KEY, JSON.stringify(notifsCache)); } catch (_) {}
+          renderNotifications();
+        }
       }
-    });
-
-    incidents.forEach(function (i) {
-      if ((i.status === 'open' || i.status === 'investigating') && i.severity === 'critical') {
-        notifs.push({
-          id: 'notif-inc-' + i.id,
-          type: 'critical',
-          title: 'Critical Incident: #' + i.id.slice(-6).toUpperCase(),
-          body: i.title + ' (' + i.category + '). Assigned to: ' + (i.assignee || 'Unassigned'),
-          time: i.createdAt,
-          read: false
-        });
-      }
-    });
-
-    if (notifs.length === 0) {
-      notifs.push({
-        id: 'notif-baseline',
-        type: 'info',
-        title: 'Platform Online & Monitoring',
-        body: 'Security engine initialized. Real-time telemetry ingestion active.',
-        time: new Date().toISOString(),
-        read: true
-      });
+    } catch (_) {
+      renderNotifications();
     }
-
-    localStorage.setItem(NOTIFS_KEY, JSON.stringify(notifs));
-    return notifs;
   }
 
   function renderNotifications() {
@@ -210,8 +197,8 @@ window.NAY = window.NAY || {};
     if (dot) dot.style.display = unread > 0 ? 'block' : 'none';
     if (!list) return;
 
-    var icons = { critical: '🚨', warning: '⚠️', high: '⚠️', info: 'ℹ️', low: 'ℹ️' };
-    var bgs   = { critical: 'var(--red-dim)', warning: 'var(--yellow-dim)', high: 'var(--orange-dim)', info: 'var(--cyan-dim)' };
+    var icons = { critical: '🚨', warning: '⚠️', high: '⚠️', info: 'ℹ️', low: 'ℹ️', success: '✅' };
+    var bgs   = { critical: 'var(--red-dim)', warning: 'var(--yellow-dim)', high: 'var(--orange-dim)', info: 'var(--cyan-dim)', success: 'rgba(16,185,129,0.15)' };
 
     function diff(iso) {
       var d = Date.now() - new Date(iso).getTime();
@@ -229,10 +216,18 @@ window.NAY = window.NAY || {};
     }).join('');
 
     list.querySelectorAll('.notif-item').forEach(function (el) {
-      el.addEventListener('click', function () {
+      el.addEventListener('click', async function () {
+        var nid = el.dataset.nid;
+        var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+          ? window.NAY.auth.authFetch
+          : fetch;
+        try {
+          await fetchFn('/api/notifications/' + nid + '/read', { method: 'PUT' });
+        } catch (_) {}
         var ns = getPlatformNotifications();
-        var n  = ns.find(function (x) { return x.id === el.dataset.nid; });
-        if (n) { n.read = true; localStorage.setItem(NOTIFS_KEY, JSON.stringify(ns)); renderNotifications(); }
+        var n  = ns.find(function (x) { return x.id === nid; });
+        if (n) { n.read = true; }
+        renderNotifications();
       });
     });
   }
@@ -415,8 +410,9 @@ window.NAY = window.NAY || {};
     initClock();
     initLiveStream();
     renderNotifications();
-    window.addEventListener('incidents:changed', renderNotifications);
-    window.addEventListener('threatfeed:changed', renderNotifications);
+    loadNotificationsFromAPI();
+    window.addEventListener('incidents:changed', function () { renderNotifications(); loadNotificationsFromAPI(); });
+    window.addEventListener('threatfeed:changed', function () { renderNotifications(); loadNotificationsFromAPI(); });
     initNav();
 
     if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {

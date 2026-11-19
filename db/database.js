@@ -1,0 +1,611 @@
+/**
+ * db/database.js — SENTIQ Unified SQLite Database Layer
+ * Built on Node.js Native SQLite Engine (node:sqlite DatabaseSync)
+ * 
+ * Features:
+ * - Zero external native build dependencies
+ * - Full ACID transactions with WAL (Write-Ahead Logging)
+ * - Strict Foreign Key enforcement (PRAGMA foreign_keys = ON)
+ * - Auto-schema creation and idempotent JSON migration
+ * - Parameterized prepared queries preventing SQL injection
+ */
+
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { DatabaseSync } = require('node:sqlite');
+
+const DATA_DIR = path.resolve(__dirname, '..', '.security_data');
+const DB_PATH = process.env.DB_PATH || path.join(DATA_DIR, 'sentiq.db');
+
+let dbInstance = null;
+
+function ensureDataDirectory() {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+  }
+}
+
+function getDatabase(dbFilePath = DB_PATH) {
+  if (dbInstance && dbFilePath === DB_PATH) {
+    return dbInstance;
+  }
+
+  ensureDataDirectory();
+  const db = new DatabaseSync(dbFilePath);
+
+  // Enable WAL and Foreign Keys
+  db.exec('PRAGMA journal_mode = WAL;');
+  db.exec('PRAGMA foreign_keys = ON;');
+  db.exec('PRAGMA synchronous = NORMAL;');
+
+  // Initialize Schema
+  const schemaPath = path.join(__dirname, 'schema.sql');
+  if (fs.existsSync(schemaPath)) {
+    const schemaSql = fs.readFileSync(schemaPath, 'utf8');
+    db.exec(schemaSql);
+  }
+
+  // Seed baseline roles & permissions
+  seedRolesAndPermissions(db);
+
+  if (dbFilePath === DB_PATH) {
+    dbInstance = db;
+  }
+
+  return db;
+}
+
+function seedRolesAndPermissions(db) {
+  const insertRole = db.prepare(`
+    INSERT OR IGNORE INTO roles (id, name, description)
+    VALUES (?, ?, ?)
+  `);
+
+  const roles = [
+    ['analyst', 'SOC Analyst', 'Tier 1 & Tier 2 Security Analyst with read & incident analysis permissions.'],
+    ['soc-manager', 'SOC Manager', 'Operations Manager with incident assignment and standard SOAR containment permissions.'],
+    ['security-admin', 'Security Administrator', 'Platform administrator with full user management, rule management, and executive SOAR permissions.'],
+    ['ciso', 'Chief Information Security Officer', 'Executive leader with full audit visibility, security posture analytics, and host isolation authorization.']
+  ];
+
+  for (const r of roles) {
+    insertRole.run(r[0], r[1], r[2]);
+  }
+
+  const insertPerm = db.prepare(`
+    INSERT OR IGNORE INTO permissions (id, name, description)
+    VALUES (?, ?, ?)
+  `);
+
+  const perms = [
+    ['read:threats', 'Read Threat Intelligence', 'View threat indicators, CVEs, and feed intelligence.'],
+    ['write:threats', 'Manage Threat Intelligence', 'Create, update, or revoke threat indicators.'],
+    ['read:incidents', 'Read Incidents', 'View incidents, evidence, comments, and timelines.'],
+    ['write:incidents', 'Manage Incidents', 'Create, update, and manage incidents.'],
+    ['assign:incidents', 'Assign Incidents', 'Assign incident tickets to analysts.'],
+    ['read:assets', 'Read Assets', 'View inventory assets and risk assessments.'],
+    ['write:assets', 'Manage Assets', 'Create, edit, and delete infrastructure assets.'],
+    ['manage:rules', 'Manage Detection Rules', 'Author and toggle detection rules.'],
+    ['contain:soar', 'Execute SOAR Containment', 'Execute automated containment actions (block IP, revoke credentials).'],
+    ['isolate:host', 'Isolate Host', 'High-impact network VLAN isolation of endpoint assets.'],
+    ['read:audit', 'Read Audit Logs', 'Access administrative audit trail and security logs.']
+  ];
+
+  for (const p of perms) {
+    insertPerm.run(p[0], p[1], p[2]);
+  }
+
+  // Bind permissions to roles
+  const insertRolePerm = db.prepare(`
+    INSERT OR IGNORE INTO role_permissions (role_id, permission_id)
+    VALUES (?, ?)
+  `);
+
+  const rolePermMap = {
+    'analyst': ['read:threats', 'read:incidents', 'write:incidents', 'read:assets'],
+    'soc-manager': ['read:threats', 'write:threats', 'read:incidents', 'write:incidents', 'assign:incidents', 'read:assets', 'write:assets', 'manage:rules', 'contain:soar'],
+    'security-admin': ['read:threats', 'write:threats', 'read:incidents', 'write:incidents', 'assign:incidents', 'read:assets', 'write:assets', 'manage:rules', 'contain:soar', 'isolate:host', 'read:audit'],
+    'ciso': ['read:threats', 'write:threats', 'read:incidents', 'write:incidents', 'assign:incidents', 'read:assets', 'manage:rules', 'contain:soar', 'isolate:host', 'read:audit']
+  };
+
+  for (const [rId, pIds] of Object.entries(rolePermMap)) {
+    for (const pId of pIds) {
+      insertRolePerm.run(rId, pId);
+    }
+  }
+}
+
+/**
+ * Migration Runner: Safely migrates existing JSON files into SQLite
+ */
+function migrateFromJSON(db = getDatabase()) {
+  const stats = {
+    usersMigrated: 0,
+    threatsMigrated: 0,
+    assetsMigrated: 0,
+    rulesMigrated: 0,
+    incidentsMigrated: 0,
+    eventsMigrated: 0,
+    auditLogsMigrated: 0,
+    responseActionsMigrated: 0
+  };
+
+  // 1. Users Migration
+  const usersFile = path.join(DATA_DIR, 'users.json');
+  let usersData = [];
+  if (fs.existsSync(usersFile)) {
+    try { usersData = JSON.parse(fs.readFileSync(usersFile, 'utf8')); } catch (_) {}
+  }
+  if (!usersData || usersData.length === 0) {
+    // Default seeded personas
+    const crypto = require('crypto');
+    const salt = 'f3b9c78d5e1a2b3c4d5e6f7a8b9c0d1e';
+    const key = crypto.pbkdf2Sync('Demo@1234', salt, 100000, 64, 'sha512').toString('hex');
+    const defaultHash = `pbkdf2_sha512$100000$${salt}$${key}`;
+
+    usersData = [
+      { id: 'demo-analyst', fullName: 'Aarav Sharma', email: 'analyst@nayutp.com', organization: 'MIT-ADT Cyber Defense Center', role: 'analyst', passwordHash: defaultHash, createdAt: '2026-01-01T00:00:00.000Z' },
+      { id: 'demo-soc-manager', fullName: 'Priya Verma', email: 'manager@nayutp.com', organization: 'MIT-ADT SOC Operations', role: 'soc-manager', passwordHash: defaultHash, createdAt: '2026-01-01T00:00:00.000Z' },
+      { id: 'demo-admin', fullName: 'Rohit Kulkarni', email: 'admin@nayutp.com', organization: 'MIT-ADT Security Administration', role: 'security-admin', passwordHash: defaultHash, createdAt: '2026-01-01T00:00:00.000Z' },
+      { id: 'demo-ciso', fullName: 'Dr. Vikram Malhotra', email: 'ciso@nayutp.com', organization: 'Executive Cyber Command', role: 'ciso', passwordHash: defaultHash, createdAt: '2026-01-01T00:00:00.000Z' }
+    ];
+  }
+
+  const insertUser = db.prepare(`
+    INSERT OR REPLACE INTO users (id, full_name, email, organization, role_id, password_hash, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  for (const u of usersData) {
+    insertUser.run(
+      u.id,
+      u.fullName || u.full_name || 'SOC User',
+      (u.email || '').toLowerCase().trim(),
+      u.organization || 'MIT-ADT Cyber Defense Center',
+      u.role || u.role_id || 'analyst',
+      u.passwordHash || u.password_hash,
+      u.createdAt || u.created_at || new Date().toISOString(),
+      u.updatedAt || u.updated_at || new Date().toISOString()
+    );
+    stats.usersMigrated++;
+  }
+
+  // 2. Threat Sources & Indicators Migration
+  const insertSource = db.prepare(`
+    INSERT OR IGNORE INTO threat_sources (id, name, source_type, url, confidence_rating)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+  insertSource.run('src-volt', 'Volt Typhoon C2 Tracker', 'curated', 'https://cisa.gov/advisories/aa24-038a', 0.95);
+  insertSource.run('src-apt28', 'APT28 Fancy Bear IOC Feed', 'osint', 'https://mandiant.com/threat-profiles/apt28', 0.94);
+  insertSource.run('src-lockbit', 'LockBit 3.0 Ransomware Intel', 'osint', 'https://cisa.gov/news-events/cybersecurity-advisories/aa23-165a', 0.98);
+  insertSource.run('src-internal', 'SENTIQ Internal SOC Telemetry', 'internal', null, 0.90);
+
+  const baselineThreats = [
+    {
+      id: 'ti-1',
+      indicator_value: '185.220.101.45',
+      indicator_type: 'IP',
+      threat_type: 'Command Injection',
+      category: 'Web Shell / C2',
+      severity: 'critical',
+      confidence: 96,
+      actor: 'Volt Typhoon',
+      cve: 'CVE-2024-21887',
+      origin_country: 'China',
+      protocol: 'HTTPS',
+      port: 443,
+      status: 'Active',
+      description: 'Web shell injection attempt targeting edge VPN appliances.',
+      source_id: 'src-volt'
+    },
+    {
+      id: 'ti-2',
+      indicator_value: '194.26.29.112',
+      indicator_type: 'IP',
+      threat_type: 'C2 Beacon',
+      category: 'Cobalt Strike C2',
+      severity: 'critical',
+      confidence: 94,
+      actor: 'APT28 (Fancy Bear)',
+      cve: 'CVE-2023-38831',
+      origin_country: 'Russia',
+      protocol: 'HTTPS',
+      port: 443,
+      status: 'Active',
+      description: 'Cobalt strike beaconing node targeting financial institutions.',
+      source_id: 'src-apt28'
+    },
+    {
+      id: 'ti-3',
+      indicator_value: '45.142.166.72',
+      indicator_type: 'IP',
+      threat_type: 'Brute Force',
+      category: 'Brute Force / Scanner',
+      severity: 'high',
+      confidence: 91,
+      actor: 'LockBit 3.0 Affiliate',
+      cve: 'CVE-2023-34362',
+      origin_country: 'Bulgaria',
+      protocol: 'SSH',
+      port: 22,
+      status: 'Active',
+      description: 'Automated brute-force credential stuffing node.',
+      source_id: 'src-lockbit'
+    },
+    {
+      id: 'ti-4',
+      indicator_value: 'edge-auth-telemetry.com',
+      indicator_type: 'Domain',
+      threat_type: 'Data Exfiltration',
+      category: 'Exfiltration Gateway',
+      severity: 'critical',
+      confidence: 98,
+      actor: 'Scattered Spider',
+      cve: 'CVE-2023-4966',
+      origin_country: 'USA',
+      protocol: 'HTTPS',
+      port: 443,
+      status: 'Active',
+      description: 'Rogue staging domain used for active credential harvesting and exfiltration.',
+      source_id: 'src-internal'
+    },
+    {
+      id: 'ti-5',
+      indicator_value: '4444',
+      indicator_type: 'Port',
+      threat_type: 'Reverse Shell',
+      category: 'Reverse Shell Listener',
+      severity: 'high',
+      confidence: 88,
+      actor: 'Metasploit / C2',
+      cve: 'N/A',
+      origin_country: 'Unknown',
+      protocol: 'TCP',
+      port: 4444,
+      status: 'Active',
+      description: 'Default reverse shell listener port for unauthorized command execution.',
+      source_id: 'src-internal'
+    }
+  ];
+
+  const insertThreat = db.prepare(`
+    INSERT OR REPLACE INTO threat_indicators (
+      id, indicator_value, indicator_type, threat_type, category, severity,
+      confidence, actor, cve, origin_country, protocol, port, status, description, source_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  for (const t of baselineThreats) {
+    insertThreat.run(
+      t.id, t.indicator_value, t.indicator_type, t.threat_type, t.category,
+      t.severity, t.confidence, t.actor, t.cve, t.origin_country, t.protocol,
+      t.port, t.status, t.description, t.source_id
+    );
+    stats.threatsMigrated++;
+  }
+
+  // 3. Assets Migration
+  const defaultAssets = [
+    { id: 'asset-dc-01', name: 'AD-DC01 (Domain Controller)', ip: '10.0.1.10', type: 'server', status: 'online', criticality: 'critical', owner: 'Infrastructure Team', location: 'Rack 1, Data Center A', notes: 'Primary Active Directory Domain Controller' },
+    { id: 'asset-web-01', name: 'PROD-WEB01 (Public Web App)', ip: '10.0.1.25', type: 'server', status: 'warning', criticality: 'high', owner: 'Application Team', location: 'DMZ VLAN 10', notes: 'Customer-facing web portal behind reverse proxy' },
+    { id: 'asset-db-01', name: 'DB-PROD (PostgreSQL Cluster)', ip: '10.0.2.15', type: 'database', status: 'online', criticality: 'critical', owner: 'Data Engineering', location: 'Secure Data VLAN 20', notes: 'Core database cluster with encrypted backups' },
+    { id: 'asset-fw-01', name: 'FW-EDGE-01 (Perimeter Firewall)', ip: '192.168.1.1', type: 'network', status: 'online', criticality: 'critical', owner: 'Network Security', location: 'Border Gateway', notes: 'Edge firewall and VPN termination appliance' },
+    { id: 'asset-ws-04', name: 'WS-SEC-04 (SOC Analyst Station)', ip: '10.0.5.42', type: 'endpoint', status: 'online', criticality: 'medium', owner: 'Security Operations', location: 'SOC Floor Room 302', notes: 'Tier 2 SOC analyst workstation' }
+  ];
+
+  const insertAsset = db.prepare(`
+    INSERT OR REPLACE INTO assets (
+      id, name, ip, type, status, criticality, owner, location, notes
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  for (const a of defaultAssets) {
+    insertAsset.run(a.id, a.name, a.ip, a.type, a.status, a.criticality, a.owner, a.location, a.notes);
+    stats.assetsMigrated++;
+  }
+
+  // 4. Detection Rules Migration
+  const defaultRules = [
+    { id: 'rule-1', name: 'SSH Brute Force Detection', condition: 'failed_attempts > 5 within 60s', severity: 'high', mitre_technique: 'T1110.001 - Brute Force', status: 'active' },
+    { id: 'rule-2', name: 'C2 Beaconing Traffic', condition: 'outbound_interval == regular && port in [4444, 8080, 8443]', severity: 'critical', mitre_technique: 'T1071.001 - Web Protocols', status: 'active' },
+    { id: 'rule-3', name: 'SQL Injection Signature', condition: 'payload matches /(?i)(union.*select|exec.*xp_)/', severity: 'high', mitre_technique: 'T1190 - Exploit Public-Facing Application', status: 'active' },
+    { id: 'rule-4', name: 'Internal Port Scanning Sweep', condition: 'distinct_dest_ports > 25 within 10s', severity: 'medium', mitre_technique: 'T1046 - Network Service Discovery', status: 'active' }
+  ];
+
+  const insertRule = db.prepare(`
+    INSERT OR REPLACE INTO detection_rules (id, name, condition, severity, mitre_technique, status)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+
+  for (const r of defaultRules) {
+    insertRule.run(r.id, r.name, r.condition, r.severity, r.mitre_technique, r.status);
+    stats.rulesMigrated++;
+  }
+
+  // 5. Incidents Migration (from incidents.json)
+  const incidentsFile = path.join(DATA_DIR, 'incidents.json');
+  let incidentsData = [];
+  if (fs.existsSync(incidentsFile)) {
+    try { incidentsData = JSON.parse(fs.readFileSync(incidentsFile, 'utf8')); } catch (_) {}
+  }
+  if (!incidentsData || incidentsData.length === 0) {
+    incidentsData = [
+      {
+        id: 'inc-sql-web01',
+        title: 'SQL Injection Exploitation on PROD-WEB01 (10.0.1.25)',
+        category: 'SQL Injection',
+        severity: 'critical',
+        status: 'open',
+        assignee: 'Priya Verma',
+        description: 'Multi-stage SQL injection detected exploiting CVE-2023-34362. Database error payloads identified in outbound HTTP telemetry.',
+        mitreTactic: 'Initial Access (T1190) -> Exfiltration (T1567)',
+        sourceIp: '45.142.166.72',
+        targetHost: 'PROD-WEB01 (10.0.1.25)',
+        attackChainId: 'chain-sqli-01',
+        createdAt: '2026-02-15T08:30:00.000Z',
+        createdBy: 'NAY Correlation Engine'
+      },
+      {
+        id: 'inc-c2-dc01',
+        title: 'APT28 Cobalt Strike C2 Beaconing from AD-DC01',
+        category: 'Command & Control',
+        severity: 'critical',
+        status: 'investigating',
+        assignee: 'Dr. Vikram Malhotra',
+        description: 'Periodic beaconing to known APT28 C2 IP (194.26.29.112) detected following encoded PowerShell process invocation.',
+        mitreTactic: 'Execution (T1059.001) -> Command & Control (T1071.001)',
+        sourceIp: '194.26.29.112',
+        targetHost: 'AD-DC01 (10.0.1.10)',
+        attackChainId: 'chain-c2-01',
+        createdAt: '2026-02-14T14:20:00.000Z',
+        createdBy: 'NAY Correlation Engine'
+      },
+      {
+        id: 'inc-bf-ws04',
+        title: 'SSH Brute-Force Password Spraying against WS-SEC-04',
+        category: 'Credential Access',
+        severity: 'high',
+        status: 'contained',
+        assignee: 'Aarav Sharma',
+        description: 'Over 14 failed SSH authentication attempts within 30 seconds from suspicious external IP 185.220.101.45.',
+        mitreTactic: 'Credential Access (T1110.001)',
+        sourceIp: '185.220.101.45',
+        targetHost: 'WS-SEC-04 (10.0.5.42)',
+        attackChainId: 'chain-bf-01',
+        createdAt: '2026-02-13T09:15:00.000Z',
+        createdBy: 'NAY Correlation Engine'
+      }
+    ];
+  }
+
+  const insertInc = db.prepare(`
+    INSERT OR REPLACE INTO incidents (
+      id, title, category, severity, status, assignee, description,
+      mitre_tactic, source_ip, target_host, attack_chain_id, created_by, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const insertIncAsset = db.prepare(`
+    INSERT OR IGNORE INTO incident_assets (incident_id, asset_id, relationship_type)
+    VALUES (?, ?, ?)
+  `);
+
+  const insertIncTimeline = db.prepare(`
+    INSERT OR IGNORE INTO incident_timeline (id, incident_id, event_type, description, actor, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+
+  for (const inc of incidentsData) {
+    const incId = inc.id;
+    const createdAt = inc.createdAt || inc.created_at || new Date().toISOString();
+    insertInc.run(
+      incId,
+      inc.title,
+      inc.category || 'General Security Incident',
+      inc.severity || 'medium',
+      inc.status || 'open',
+      inc.assignee || 'Unassigned',
+      inc.description || '',
+      inc.mitreTactic || inc.mitre_tactic || 'General Attack Tactic',
+      inc.sourceIp || inc.source_ip || null,
+      inc.targetHost || inc.target_host || null,
+      inc.attackChainId || inc.attack_chain_id || null,
+      inc.createdBy || inc.created_by || 'SENTIQ System',
+      createdAt,
+      inc.updatedAt || inc.updated_at || createdAt
+    );
+
+    // Link asset if matched
+    if (inc.targetHost && inc.targetHost.includes('WEB01')) {
+      insertIncAsset.run(incId, 'asset-web-01', 'target');
+    } else if (inc.targetHost && inc.targetHost.includes('DC01')) {
+      insertIncAsset.run(incId, 'asset-dc-01', 'compromised');
+    } else if (inc.targetHost && inc.targetHost.includes('WS-SEC')) {
+      insertIncAsset.run(incId, 'asset-ws-04', 'target');
+    }
+
+    // Baseline timeline entry
+    insertIncTimeline.run(
+      `tl-${incId}-01`,
+      incId,
+      'created',
+      `Incident automatically formed and escalated by SENTIQ Defense Platform.`,
+      inc.createdBy || 'SENTIQ Engine',
+      createdAt
+    );
+
+    if (inc.status === 'contained') {
+      insertIncTimeline.run(
+        `tl-${incId}-02`,
+        incId,
+        'containment',
+        `SOAR Playbook executed: Perimeter firewall block engaged against ${inc.sourceIp || 'threat'}.`,
+        inc.assignee || 'SOC Manager',
+        new Date(new Date(createdAt).getTime() + 600000).toISOString()
+      );
+    }
+
+    stats.incidentsMigrated++;
+  }
+
+  // 6. Security Events (from telemetry.json)
+  const telemFile = path.join(DATA_DIR, 'telemetry.json');
+  let telemData = [];
+  if (fs.existsSync(telemFile)) {
+    try { telemData = JSON.parse(fs.readFileSync(telemFile, 'utf8')); } catch (_) {}
+  }
+
+  const insertEvent = db.prepare(`
+    INSERT OR REPLACE INTO security_events (
+      id, event_type, source_ip, dest_ip, dest_port, target_host,
+      username, command_line, domain, severity, soar_status, raw_payload, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  if (Array.isArray(telemData)) {
+    for (const ev of telemData.slice(0, 500)) {
+      if (!ev || !ev.id) continue;
+      insertEvent.run(
+        ev.id,
+        ev.eventType || ev.event_type || 'UNKNOWN',
+        ev.sourceIp || ev.source_ip || null,
+        ev.destIp || ev.dest_ip || null,
+        ev.destPort ? parseInt(ev.destPort, 10) : null,
+        ev.targetHost || ev.target_host || null,
+        ev.username || null,
+        ev.commandLine || ev.command_line || null,
+        ev.domain || null,
+        ev.severity || 'low',
+        ev.soarStatus || ev.soar_status || null,
+        JSON.stringify(ev),
+        ev.timestamp || ev.created_at || new Date().toISOString()
+      );
+      stats.eventsMigrated++;
+    }
+  }
+
+  // 7. Audit Logs (from audit_logs.json)
+  const auditFile = path.join(DATA_DIR, 'audit_logs.json');
+  let auditData = [];
+  if (fs.existsSync(auditFile)) {
+    try { auditData = JSON.parse(fs.readFileSync(auditFile, 'utf8')); } catch (_) {}
+  }
+
+  const insertAudit = db.prepare(`
+    INSERT OR REPLACE INTO audit_logs (
+      id, action, severity, user_id, user_email, user_role, ip_address, details, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  if (Array.isArray(auditData)) {
+    for (const a of auditData.slice(0, 500)) {
+      if (!a || !a.id) continue;
+      insertAudit.run(
+        a.id,
+        a.action || 'AUDIT_RECORD',
+        a.severity || 'info',
+        a.actorId || a.user_id || null,
+        a.actor || a.user_email || null,
+        a.actorRole || a.user_role || null,
+        a.ip || a.ip_address || null,
+        typeof a.details === 'object' ? JSON.stringify(a.details) : (a.details || null),
+        a.timestamp || a.created_at || new Date().toISOString()
+      );
+      stats.auditLogsMigrated++;
+    }
+  }
+
+  // 8. SOAR Response Actions (from soar_rules.json)
+  const soarFile = path.join(DATA_DIR, 'soar_rules.json');
+  let soarData = { blockedIps: [], isolatedHosts: [], revokedUsers: [] };
+  if (fs.existsSync(soarFile)) {
+    try { soarData = JSON.parse(fs.readFileSync(soarFile, 'utf8')); } catch (_) {}
+  }
+
+  const insertAction = db.prepare(`
+    INSERT OR REPLACE INTO response_actions (
+      id, action_type, target, actor_email, actor_role, status, result_message, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  if (Array.isArray(soarData.blockedIps)) {
+    for (const ip of soarData.blockedIps) {
+      insertAction.run(
+        `soar-block-${Buffer.from(ip).toString('hex').slice(0, 8)}`,
+        'block_ip',
+        ip,
+        'manager@nayutp.com',
+        'soc-manager',
+        'contained',
+        `Perimeter firewall rule active: Traffic dropped from ${ip}`,
+        new Date().toISOString()
+      );
+      stats.responseActionsMigrated++;
+    }
+  }
+
+  if (Array.isArray(soarData.isolatedHosts)) {
+    for (const host of soarData.isolatedHosts) {
+      insertAction.run(
+        `soar-iso-${Buffer.from(host).toString('hex').slice(0, 8)}`,
+        'isolate_host',
+        host,
+        'ciso@nayutp.com',
+        'ciso',
+        'contained',
+        `Network isolation active: Host ${host} placed in quarantine VLAN`,
+        new Date().toISOString()
+      );
+      stats.responseActionsMigrated++;
+    }
+  }
+
+  // Seed baseline notifications if table is empty
+  const notifCount = db.prepare('SELECT COUNT(*) AS count FROM notifications').get().count;
+  if (notifCount === 0) {
+    const insertNotif = db.prepare(`
+      INSERT INTO notifications (id, title, message, type, is_read, link, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+    insertNotif.run('notif-1', 'Critical Correlation Alert', 'Multi-stage SQL injection chain detected targeting PROD-WEB01.', 'critical', 0, '#module-incidents', new Date().toISOString());
+    insertNotif.run('notif-2', 'Firewall Containment Active', 'C2 IP 194.26.29.112 blocked across perimeter gateways.', 'success', 0, '#module-soar', new Date(Date.now() - 3600000).toISOString());
+    insertNotif.run('notif-3', 'Threat Intel Feed Updated', '5 new high-confidence IOC indicators synchronized from Volt Typhoon advisory.', 'info', 1, '#module-threats', new Date(Date.now() - 7200000).toISOString());
+  }
+
+  return stats;
+}
+
+/**
+ * Safe Database Backup Helper
+ */
+function backupDatabase(destPath = null) {
+  ensureDataDirectory();
+  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const target = destPath || path.join(DATA_DIR, `sentiq-backup-${timestamp}.db`);
+
+  if (!fs.existsSync(DB_PATH)) {
+    throw new Error(`Database file does not exist at ${DB_PATH}`);
+  }
+
+  // Ensure WAL checkpoint before copying
+  const db = getDatabase();
+  db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+
+  fs.copyFileSync(DB_PATH, target);
+  return {
+    source: DB_PATH,
+    backupFile: target,
+    sizeBytes: fs.statSync(target).size,
+    timestamp: new Date().toISOString()
+  };
+}
+
+module.exports = {
+  DB_PATH,
+  DATA_DIR,
+  getDatabase,
+  migrateFromJSON,
+  backupDatabase
+};

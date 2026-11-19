@@ -30,19 +30,45 @@ window.NAY = window.NAY || {};
     { id: 'rule-4', name: 'Internal Port Scanning Sweep', condition: 'distinct_dest_ports > 25 within 10s', severity: 'medium', createdAt: '2026-01-01T00:00:00.000Z' }
   ];
 
-  function getRules() {
+  var ruleCache = [];
+
+  function getLocalFallback() {
     try {
       var raw = localStorage.getItem(RULES_KEY);
-      if (!raw) {
-        saveRules(DEFAULT_RULES);
-        return DEFAULT_RULES.slice();
-      }
+      if (!raw) return DEFAULT_RULES.slice();
       return JSON.parse(raw);
     } catch {
       return DEFAULT_RULES.slice();
     }
   }
-  function saveRules(r) { localStorage.setItem(RULES_KEY, JSON.stringify(r)); }
+
+  function getRules() {
+    return ruleCache.length > 0 ? ruleCache : getLocalFallback();
+  }
+
+  function saveRules(r) {
+    ruleCache = r;
+    try { localStorage.setItem(RULES_KEY, JSON.stringify(r)); } catch (_) {}
+  }
+
+  async function loadRulesFromAPI() {
+    try {
+      var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+        ? window.NAY.auth.authFetch
+        : fetch;
+      var res = await fetchFn('/api/detection/rules');
+      if (res.ok) {
+        var data = await res.json();
+        if (data && Array.isArray(data.rules)) {
+          ruleCache = data.rules;
+          saveRules(ruleCache);
+          renderRules();
+        }
+      }
+    } catch (_) {
+      renderRules();
+    }
+  }
 
   /* ── Detection Timeline (Actual 24h Hourly Distribution) ── */
   function initTimeline() {
@@ -274,7 +300,7 @@ window.NAY = window.NAY || {};
     }).join('');
   }
 
-  function addRule() {
+  async function addRule() {
     var nameEl = document.getElementById('rule-name-input');
     var condEl = document.getElementById('rule-cond-input');
     var sevEl  = document.getElementById('rule-sev-select');
@@ -285,18 +311,46 @@ window.NAY = window.NAY || {};
     if (!name) { window.showToast('Rule name is required', 'warning'); nameEl.focus(); return; }
     if (!cond) { window.showToast('Rule condition is required', 'warning'); condEl.focus(); return; }
 
-    var rules = getRules();
-    rules.unshift({ id: crypto.randomUUID(), name: name, condition: cond, severity: sevEl.value, createdAt: new Date().toISOString() });
-    saveRules(rules);
+    var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+      ? window.NAY.auth.authFetch
+      : fetch;
+
+    try {
+      var res = await fetchFn('/api/detection/rules', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: name, condition: cond, severity: sevEl.value })
+      });
+      if (res.ok) {
+        window.showToast('Detection rule added to database', 'success');
+      } else {
+        var errData = await res.json().catch(function () { return {}; });
+        window.showToast(errData.error || 'Failed to add rule', 'error');
+      }
+      await loadRulesFromAPI();
+    } catch (e) {
+      window.showToast('Error saving rule: ' + e.message, 'error');
+    }
+
     nameEl.value = ''; condEl.value = '';
-    renderRules();
-    window.showToast('Detection rule added', 'success');
   }
 
-  function deleteRule(id) {
-    saveRules(getRules().filter(function (r) { return r.id !== id; }));
-    renderRules();
-    window.showToast('Rule deleted', 'info');
+  async function deleteRule(id) {
+    var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+      ? window.NAY.auth.authFetch
+      : fetch;
+    try {
+      var res = await fetchFn('/api/detection/rules/' + id, { method: 'DELETE' });
+      if (res.ok) {
+        window.showToast('Rule deleted from database', 'info');
+      } else {
+        var errData = await res.json().catch(function () { return {}; });
+        window.showToast(errData.error || 'Delete failed', 'error');
+      }
+      await loadRulesFromAPI();
+    } catch (e) {
+      window.showToast('Delete error: ' + e.message, 'error');
+    }
   }
 
   /* ── Init ── */
@@ -306,6 +360,7 @@ window.NAY = window.NAY || {};
     initAnomalyGauge();
     initCategories();
     renderRules();
+    loadRulesFromAPI();
 
     var addBtn = document.getElementById('add-rule-btn');
     if (addBtn) addBtn.onclick = addRule;

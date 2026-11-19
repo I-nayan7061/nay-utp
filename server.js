@@ -53,6 +53,42 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'http://localhost:3000,h
 const ACCESS_TOKEN_EXPIRY = 15 * 60; // 15 minutes
 const REFRESH_TOKEN_EXPIRY = 7 * 24 * 60 * 60; // 7 days
 
+// Database Architecture (Phase 2): SQLite Unified Relational Persistence Layer
+const { getDatabase, migrateFromJSON } = require('./db/database');
+const {
+  dashboardService,
+  threatService,
+  incidentService,
+  assetService,
+  ruleService,
+  notificationService,
+  soarService,
+  exportService
+} = require('./db/services');
+
+// Initialize database instance and run idempotent schema migration
+const db = getDatabase();
+try {
+  migrateFromJSON(db);
+} catch (migErr) {
+  console.warn('[DB MIGRATION WARNING]', migErr.message);
+}
+
+function matchRoute(pattern, actualPath) {
+  const patternParts = pattern.split('/').filter(Boolean);
+  const actualParts = actualPath.split('/').filter(Boolean);
+  if (patternParts.length !== actualParts.length) return null;
+  const params = {};
+  for (let i = 0; i < patternParts.length; i++) {
+    if (patternParts[i].startsWith(':')) {
+      params[patternParts[i].slice(1)] = decodeURIComponent(actualParts[i]);
+    } else if (patternParts[i] !== actualParts[i]) {
+      return null;
+    }
+  }
+  return params;
+}
+
 // Storage directory for persistent security state
 const DATA_DIR = path.join(__dirname, '.security_data');
 if (!fs.existsSync(DATA_DIR)) {
@@ -318,6 +354,23 @@ function logSecurityEvent(eventType, severity, details, req = null, user = null)
   auditLogs.unshift(entry);
   if (auditLogs.length > 500) auditLogs.pop();
   saveJSON(AUDIT_FILE, auditLogs.slice(0, 200));
+
+  try {
+    db.prepare(`
+      INSERT INTO audit_logs (id, action, severity, user_id, user_email, user_role, ip_address, details, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      entry.id,
+      entry.eventType,
+      entry.severity,
+      entry.userId,
+      entry.email,
+      user ? (user.role || user.role_id) : (details.role || null),
+      entry.ip,
+      JSON.stringify(entry.details),
+      entry.timestamp
+    );
+  } catch (_) {}
 
   console.log(`[AUDIT ${entry.severity.toUpperCase()}] [${entry.eventType}] ${entry.email}@${entry.ip} — ${JSON.stringify(details)}`);
 }
@@ -758,6 +811,13 @@ const server = http.createServer(async (req, res) => {
         users.push(newUser);
         saveJSON(USERS_FILE, users);
 
+        try {
+          db.prepare(`
+            INSERT INTO users (id, full_name, email, organization, role_id, password_hash, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(newUser.id, newUser.fullName, newUser.email, newUser.organization, newUser.role, newUser.passwordHash, newUser.createdAt, newUser.createdAt);
+        } catch (_) {}
+
         logSecurityEvent('USER_REGISTERED', 'info', { userId: newUser.id, role: newUser.role }, req, newUser);
         return sendJSON(res, 201, {
           message: 'Account successfully registered.',
@@ -975,6 +1035,32 @@ const server = http.createServer(async (req, res) => {
         }
 
         saveJSON(TELEMETRY_FILE, telemetryEvents.slice(0, 300));
+
+        try {
+          const insertStmt = db.prepare(`
+            INSERT OR REPLACE INTO security_events (
+              id, event_type, source_ip, dest_ip, dest_port, target_host,
+              username, command_line, domain, severity, soar_status, raw_payload, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `);
+          for (const ev of ingested) {
+            insertStmt.run(
+              ev.id,
+              ev.eventType || 'UNKNOWN',
+              ev.sourceIp || null,
+              ev.destIp || null,
+              ev.destPort ? parseInt(ev.destPort, 10) : null,
+              ev.targetHost || null,
+              ev.username || null,
+              ev.commandLine || null,
+              ev.domain || null,
+              ev.severity || 'low',
+              ev.soarStatus || null,
+              JSON.stringify(ev),
+              ev.timestamp || new Date().toISOString()
+            );
+          }
+        } catch (_) {}
         logSecurityEvent('TELEMETRY_INGESTED', 'info', { count: ingested.length, entity: authEntity }, req);
 
         return sendJSON(res, 202, {
@@ -1082,7 +1168,34 @@ const server = http.createServer(async (req, res) => {
         }
 
         saveJSON(TELEMETRY_FILE, telemetryEvents.slice(0, 300));
+
         logSecurityEvent('ATTACK_SIMULATION_TRIGGERED', 'info', { scenario, actor: authUser.email, eventsCount: results.length }, req, authUser);
+
+        try {
+          const insertStmt = db.prepare(`
+            INSERT OR REPLACE INTO security_events (
+              id, event_type, source_ip, dest_ip, dest_port, target_host,
+              username, command_line, domain, severity, soar_status, raw_payload, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          `);
+          for (const ev of results) {
+            insertStmt.run(
+              ev.id,
+              ev.eventType || 'UNKNOWN',
+              ev.sourceIp || null,
+              ev.destIp || null,
+              ev.destPort ? parseInt(ev.destPort, 10) : null,
+              ev.targetHost || null,
+              ev.username || null,
+              ev.commandLine || null,
+              ev.domain || null,
+              ev.severity || 'low',
+              ev.soarStatus || null,
+              JSON.stringify(ev),
+              ev.timestamp || new Date().toISOString()
+            );
+          }
+        } catch (_) {}
 
         return sendJSON(res, 200, {
           message: `Simulated attack scenario [${scenario}] executed successfully.`,
@@ -1112,12 +1225,292 @@ const server = http.createServer(async (req, res) => {
         });
       }
 
-      /* ── GET /api/incidents (Protected) ── */
-      if (pathname === '/api/incidents' && req.method === 'GET') {
+      /* ══════════════════════════════════════════════════════════
+         PHASE 2: UNIFIED BACKEND & RELATIONAL REST API ENDPOINTS
+         ══════════════════════════════════════════════════════════ */
+
+      /* ── Dashboard Endpoints ── */
+      if (pathname === '/api/dashboard/summary' && req.method === 'GET') {
+        return sendJSON(res, 200, dashboardService.getSummary());
+      }
+      if (pathname === '/api/dashboard/threat-statistics' && req.method === 'GET') {
+        return sendJSON(res, 200, dashboardService.getThreatStatistics());
+      }
+      if (pathname === '/api/dashboard/incident-statistics' && req.method === 'GET') {
+        return sendJSON(res, 200, dashboardService.getIncidentStatistics());
+      }
+      if (pathname === '/api/dashboard/asset-risk' && req.method === 'GET') {
+        return sendJSON(res, 200, { assets: dashboardService.getAssetRisk() });
+      }
+      if (pathname === '/api/dashboard/recent-activity' && req.method === 'GET') {
+        const limit = parseInt(parsedUrl.searchParams.get('limit') || '10', 10);
+        return sendJSON(res, 200, { activities: dashboardService.getRecentActivity(limit) });
+      }
+
+      /* ── Threat Intelligence Endpoints ── */
+      if ((pathname === '/api/threats' || pathname === '/api/threat-intel/feed') && req.method === 'GET') {
+        const filters = {
+          search: parsedUrl.searchParams.get('search') || parsedUrl.searchParams.get('q'),
+          severity: parsedUrl.searchParams.get('severity'),
+          type: parsedUrl.searchParams.get('type'),
+          status: parsedUrl.searchParams.get('status'),
+          limit: parsedUrl.searchParams.get('limit'),
+          offset: parsedUrl.searchParams.get('offset')
+        };
+        const result = threatService.listThreats(filters);
         return sendJSON(res, 200, {
-          total: incidentsStore.length,
-          incidents: incidentsStore
+          total: result.total,
+          threats: result.threats,
+          indicators: result.threats
         });
+      }
+
+      if (pathname === '/api/threats/search' && req.method === 'GET') {
+        const q = parsedUrl.searchParams.get('q') || '';
+        const result = threatService.listThreats({ search: q });
+        return sendJSON(res, 200, result);
+      }
+
+      const threatMatch = matchRoute('/api/threats/:id', pathname);
+      if (threatMatch && req.method === 'GET') {
+        const threat = threatService.getThreat(threatMatch.id);
+        if (!threat) return sendJSON(res, 404, { error: 'Threat indicator not found.' });
+        return sendJSON(res, 200, { threat });
+      }
+
+      if (pathname === '/api/threats' && req.method === 'POST') {
+        const body = await readBody(req);
+        if (!body.indicator_value && !body.ioc && !body.value) {
+          return sendJSON(res, 400, { error: 'Threat indicator value (IP, domain, or hash) is required.' });
+        }
+        const created = threatService.createThreat(body);
+        broadcastEvent('threat_created', created);
+        logSecurityEvent('THREAT_INDICATOR_CREATED', 'info', { id: created.id, value: created.indicator_value }, req, authUser);
+        return sendJSON(res, 201, { message: 'Threat indicator created successfully.', threat: created });
+      }
+
+      if (threatMatch && req.method === 'PUT') {
+        const body = await readBody(req);
+        const updated = threatService.updateThreat(threatMatch.id, body);
+        if (!updated) return sendJSON(res, 404, { error: 'Threat indicator not found.' });
+        broadcastEvent('threat_updated', updated);
+        logSecurityEvent('THREAT_INDICATOR_UPDATED', 'info', { id: updated.id }, req, authUser);
+        return sendJSON(res, 200, { message: 'Threat indicator updated.', threat: updated });
+      }
+
+      if (threatMatch && req.method === 'DELETE') {
+        const deleted = threatService.deleteThreat(threatMatch.id);
+        if (!deleted) return sendJSON(res, 404, { error: 'Threat indicator not found.' });
+        logSecurityEvent('THREAT_INDICATOR_DELETED', 'warning', { id: threatMatch.id }, req, authUser);
+        return sendJSON(res, 200, { message: 'Threat indicator deleted.' });
+      }
+
+      /* ── Detection Rules Endpoints ── */
+      if (pathname === '/api/detection/rules' && req.method === 'GET') {
+        return sendJSON(res, 200, { rules: ruleService.listRules() });
+      }
+
+      if (pathname === '/api/detection/rules' && req.method === 'POST') {
+        const body = await readBody(req);
+        if (!body.name || !body.condition) {
+          return sendJSON(res, 400, { error: 'Rule name and detection condition are required.' });
+        }
+        const created = ruleService.createRule(body, authUser.userId);
+        logSecurityEvent('DETECTION_RULE_CREATED', 'info', { id: created.id, name: created.name }, req, authUser);
+        return sendJSON(res, 201, { message: 'Detection rule created.', rule: created });
+      }
+
+      const ruleMatch = matchRoute('/api/detection/rules/:id', pathname);
+      if (ruleMatch && req.method === 'PUT') {
+        const body = await readBody(req);
+        const updated = ruleService.updateRule(ruleMatch.id, body);
+        if (!updated) return sendJSON(res, 404, { error: 'Detection rule not found.' });
+        logSecurityEvent('DETECTION_RULE_UPDATED', 'info', { id: updated.id }, req, authUser);
+        return sendJSON(res, 200, { message: 'Detection rule updated.', rule: updated });
+      }
+
+      if (ruleMatch && req.method === 'DELETE') {
+        const deleted = ruleService.deleteRule(ruleMatch.id);
+        if (!deleted) return sendJSON(res, 404, { error: 'Detection rule not found.' });
+        logSecurityEvent('DETECTION_RULE_DELETED', 'warning', { id: ruleMatch.id }, req, authUser);
+        return sendJSON(res, 200, { message: 'Detection rule deleted.' });
+      }
+
+      if (pathname === '/api/detection/alerts' && req.method === 'GET') {
+        return sendJSON(res, 200, { alerts: ruleService.listAlerts() });
+      }
+
+      /* ── Incident Management Endpoints ── */
+      if (pathname === '/api/incidents' && req.method === 'GET') {
+        const filters = {
+          search: parsedUrl.searchParams.get('search') || parsedUrl.searchParams.get('q'),
+          status: parsedUrl.searchParams.get('status'),
+          severity: parsedUrl.searchParams.get('severity')
+        };
+        const result = incidentService.listIncidents(filters);
+        return sendJSON(res, 200, {
+          total: result.total,
+          incidents: result.incidents
+        });
+      }
+
+      const incMatch = matchRoute('/api/incidents/:id', pathname);
+      if (incMatch && req.method === 'GET') {
+        const inc = incidentService.getIncident(incMatch.id);
+        if (!inc) return sendJSON(res, 404, { error: 'Incident not found.' });
+        return sendJSON(res, 200, { incident: inc });
+      }
+
+      if (pathname === '/api/incidents' && req.method === 'POST') {
+        const body = await readBody(req);
+        if (!body.title || !body.title.trim()) {
+          return sendJSON(res, 400, { error: 'Incident title is required.' });
+        }
+        const created = incidentService.createIncident(body, authUser.email);
+        incidentsStore.unshift(created);
+        saveJSON(INCIDENTS_FILE, incidentsStore);
+        broadcastEvent('incident_created', created);
+        logSecurityEvent('INCIDENT_CREATED', 'warning', { id: created.id, title: created.title }, req, authUser);
+        return sendJSON(res, 201, { message: 'Incident created successfully.', incident: created });
+      }
+
+      if (incMatch && req.method === 'PUT') {
+        const body = await readBody(req);
+        const updated = incidentService.updateIncident(incMatch.id, body, authUser.email);
+        if (!updated) return sendJSON(res, 404, { error: 'Incident not found.' });
+        const idx = incidentsStore.findIndex(i => i.id === incMatch.id);
+        if (idx >= 0) incidentsStore[idx] = { ...incidentsStore[idx], ...updated };
+        saveJSON(INCIDENTS_FILE, incidentsStore);
+        broadcastEvent('incident_updated', updated);
+        logSecurityEvent('INCIDENT_UPDATED', 'info', { id: updated.id, status: updated.status }, req, authUser);
+        return sendJSON(res, 200, { message: 'Incident updated successfully.', incident: updated });
+      }
+
+      if (incMatch && req.method === 'DELETE') {
+        if (!['security-admin', 'ciso'].includes(authUser.role)) {
+          return sendJSON(res, 403, { error: 'Access Denied: Deleting incidents requires Security Admin or CISO role.' });
+        }
+        const deleted = incidentService.deleteIncident(incMatch.id);
+        if (!deleted) return sendJSON(res, 404, { error: 'Incident not found.' });
+        incidentsStore = incidentsStore.filter(i => i.id !== incMatch.id);
+        saveJSON(INCIDENTS_FILE, incidentsStore);
+        logSecurityEvent('INCIDENT_DELETED', 'warning', { id: incMatch.id }, req, authUser);
+        return sendJSON(res, 200, { message: 'Incident deleted successfully.' });
+      }
+
+      const incAssignMatch = matchRoute('/api/incidents/:id/assign', pathname);
+      if (incAssignMatch && req.method === 'POST') {
+        const body = await readBody(req);
+        if (!body.assignee) return sendJSON(res, 400, { error: 'Assignee is required.' });
+        const updated = incidentService.assignIncident(incAssignMatch.id, body.assignee, authUser.email);
+        if (!updated) return sendJSON(res, 404, { error: 'Incident not found.' });
+        broadcastEvent('incident_assigned', updated);
+        logSecurityEvent('INCIDENT_ASSIGNED', 'info', { id: updated.id, assignee: updated.assignee }, req, authUser);
+        return sendJSON(res, 200, { message: 'Incident assigned successfully.', incident: updated });
+      }
+
+      const incCommentMatch = matchRoute('/api/incidents/:id/comments', pathname);
+      if (incCommentMatch && req.method === 'POST') {
+        const body = await readBody(req);
+        if (!body.comment || !body.comment.trim()) return sendJSON(res, 400, { error: 'Comment text is required.' });
+        const comment = incidentService.addComment(incCommentMatch.id, {
+          userId: authUser.userId,
+          authorName: authUser.fullName,
+          comment: body.comment.trim()
+        });
+        return sendJSON(res, 201, { message: 'Comment added.', comment });
+      }
+
+      const incTimelineMatch = matchRoute('/api/incidents/:id/timeline', pathname);
+      if (incTimelineMatch && req.method === 'GET') {
+        const timeline = incidentService.getTimeline(incTimelineMatch.id);
+        return sendJSON(res, 200, { timeline });
+      }
+
+      /* ── Asset Management Endpoints ── */
+      if (pathname === '/api/assets' && req.method === 'GET') {
+        return sendJSON(res, 200, { assets: assetService.listAssets() });
+      }
+
+      const assetMatch = matchRoute('/api/assets/:id', pathname);
+      if (assetMatch && req.method === 'GET') {
+        const asset = assetService.getAsset(assetMatch.id);
+        if (!asset) return sendJSON(res, 404, { error: 'Asset not found.' });
+        return sendJSON(res, 200, { asset });
+      }
+
+      if (pathname === '/api/assets' && req.method === 'POST') {
+        const body = await readBody(req);
+        if (!body.name || !body.name.trim()) return sendJSON(res, 400, { error: 'Asset name is required.' });
+        const created = assetService.createAsset(body);
+        broadcastEvent('asset_created', created);
+        logSecurityEvent('ASSET_CREATED', 'info', { id: created.id, name: created.name }, req, authUser);
+        return sendJSON(res, 201, { message: 'Asset created.', asset: created });
+      }
+
+      if (assetMatch && req.method === 'PUT') {
+        const body = await readBody(req);
+        const updated = assetService.updateAsset(assetMatch.id, body);
+        if (!updated) return sendJSON(res, 404, { error: 'Asset not found.' });
+        broadcastEvent('asset_updated', updated);
+        logSecurityEvent('ASSET_UPDATED', 'info', { id: updated.id }, req, authUser);
+        return sendJSON(res, 200, { message: 'Asset updated.', asset: updated });
+      }
+
+      if (assetMatch && req.method === 'DELETE') {
+        const deleted = assetService.deleteAsset(assetMatch.id);
+        if (!deleted) return sendJSON(res, 404, { error: 'Asset not found.' });
+        logSecurityEvent('ASSET_DELETED', 'warning', { id: assetMatch.id }, req, authUser);
+        return sendJSON(res, 200, { message: 'Asset deleted.' });
+      }
+
+      /* ── Correlation Endpoints ── */
+      if (pathname === '/api/correlation/groups' && req.method === 'GET') {
+        const groups = db.prepare('SELECT * FROM correlation_groups ORDER BY created_at DESC').all();
+        return sendJSON(res, 200, { groups });
+      }
+
+      const corrMatch = matchRoute('/api/correlation/groups/:id', pathname);
+      if (corrMatch && req.method === 'GET') {
+        const group = db.prepare('SELECT * FROM correlation_groups WHERE id = ?').get(corrMatch.id);
+        if (!group) return sendJSON(res, 404, { error: 'Correlation group not found.' });
+        const events = db.prepare(`
+          SELECT se.*
+          FROM correlation_events ce
+          JOIN security_events se ON ce.event_id = se.id
+          WHERE ce.correlation_group_id = ?
+        `).all(corrMatch.id);
+        return sendJSON(res, 200, { group: { ...group, events } });
+      }
+
+      /* ── Notification Endpoints ── */
+      if (pathname === '/api/notifications' && req.method === 'GET') {
+        return sendJSON(res, 200, notificationService.listNotifications());
+      }
+
+      const notifMatch = matchRoute('/api/notifications/:id/read', pathname);
+      if (notifMatch && req.method === 'PUT') {
+        notificationService.markRead(notifMatch.id);
+        return sendJSON(res, 200, { message: 'Notification marked as read.' });
+      }
+
+      if (pathname === '/api/notifications/read-all' && req.method === 'POST') {
+        notificationService.markAllRead();
+        return sendJSON(res, 200, { message: 'All notifications marked as read.' });
+      }
+
+      /* ── Audit Logs Endpoint ── */
+      if (pathname === '/api/audit-logs' && req.method === 'GET') {
+        if (!['security-admin', 'ciso'].includes(authUser.role)) {
+          return sendJSON(res, 403, { error: 'Access Denied: Requires Security Admin or CISO role.' });
+        }
+        const logs = db.prepare('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 100').all();
+        return sendJSON(res, 200, { logs });
+      }
+
+      /* ── Database-Backed Full JSON Export ── */
+      if (pathname === '/api/data/export' && req.method === 'GET') {
+        return sendJSON(res, 200, exportService.getFullExport());
       }
 
       /* ──────────────────────────────────────────────────────────
@@ -1243,6 +1636,23 @@ const server = http.createServer(async (req, res) => {
         broadcastEvent('soar_action', soarEvent);
         logSecurityEvent('SOAR_CONTAINMENT_EXECUTED', 'warning', soarEvent, req, authUser);
 
+        try {
+          soarService.recordAction({
+            actionType: action,
+            target: target.trim(),
+            incidentId: incidentId || null,
+            actorId: authUser.userId,
+            actorEmail: authUser.email,
+            actorRole: authUser.role,
+            status: 'contained',
+            resultMessage: resultMessage,
+            approvedBy: approverRole || (authUser.role === 'ciso' ? 'ciso' : null)
+          });
+          if (incidentId) {
+            incidentService.updateIncident(incidentId, { status: 'contained' }, authUser.email);
+          }
+        } catch (_) {}
+
         return sendJSON(res, 200, {
           status: 'contained',
           action: action,
@@ -1293,6 +1703,11 @@ const server = http.createServer(async (req, res) => {
         u.fullName = fullName.trim();
         u.organization = organization.trim();
         saveJSON(USERS_FILE, users);
+
+        try {
+          db.prepare('UPDATE users SET full_name = ?, organization = ?, updated_at = ? WHERE id = ?')
+            .run(u.fullName, u.organization, new Date().toISOString(), u.id);
+        } catch (_) {}
 
         if (authUser.sessionId && activeSessions[authUser.sessionId]) {
           activeSessions[authUser.sessionId].fullName = u.fullName;
@@ -1370,6 +1785,11 @@ const server = http.createServer(async (req, res) => {
         const newHashed = hashPassword(newPassword);
         u.passwordHash = newHashed.formatted;
         saveJSON(USERS_FILE, users);
+
+        try {
+          db.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?')
+            .run(u.passwordHash, new Date().toISOString(), u.id);
+        } catch (_) {}
 
         Object.values(activeSessions).forEach(s => {
           if (s.userId === authUser.userId && s.sessionId !== authUser.sessionId) {

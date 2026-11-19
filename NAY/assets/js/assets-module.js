@@ -17,22 +17,45 @@ window.NAY = window.NAY || {};
     { id: 'asset-ws-04', name: 'WS-SEC-04 (SOC Analyst Station)', ip: '10.0.5.42', type: 'endpoint', status: 'online', notes: 'Tier 2 SOC analyst workstation', createdAt: '2026-01-01T00:00:00.000Z' }
   ];
 
-  function getAssets() {
+  var assetCache = [];
+
+  function getLocalFallback() {
     try {
       var raw = localStorage.getItem(ASSETS_KEY);
-      if (!raw) {
-        saveAssets(DEFAULT_ASSETS);
-        return DEFAULT_ASSETS.slice();
-      }
+      if (!raw) return DEFAULT_ASSETS.slice();
       return JSON.parse(raw);
     } catch {
       return DEFAULT_ASSETS.slice();
     }
   }
 
+  function getAssets() {
+    return assetCache.length > 0 ? assetCache : getLocalFallback();
+  }
+
   function saveAssets(a) {
-    localStorage.setItem(ASSETS_KEY, JSON.stringify(a));
+    assetCache = a;
+    try { localStorage.setItem(ASSETS_KEY, JSON.stringify(a)); } catch (_) {}
     window.dispatchEvent(new CustomEvent('assets:changed'));
+  }
+
+  async function loadAssetsFromAPI() {
+    try {
+      var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+        ? window.NAY.auth.authFetch
+        : fetch;
+      var res = await fetchFn('/api/assets');
+      if (res.ok) {
+        var data = await res.json();
+        if (data && Array.isArray(data.assets)) {
+          assetCache = data.assets;
+          saveAssets(assetCache);
+          renderAssets();
+        }
+      }
+    } catch (_) {
+      renderAssets();
+    }
   }
 
   function escHtml(str) { var d = document.createElement('div'); d.textContent = String(str||''); return d.innerHTML; }
@@ -166,7 +189,7 @@ window.NAY = window.NAY || {};
     editingId = null;
   }
 
-  function handleAssetSubmit(e) {
+  async function handleAssetSubmit(e) {
     e.preventDefault();
     var form   = e.target;
     var errEl  = document.getElementById('asset-err');
@@ -175,20 +198,50 @@ window.NAY = window.NAY || {};
     if (!name) { if (errEl) errEl.textContent = 'Asset name is required.'; return; }
     if (ip && !/^(\d{1,3}\.){3}\d{1,3}$|^[a-zA-Z0-9\-.]+$/.test(ip)) { if (errEl) errEl.textContent = 'Enter a valid IP address or hostname.'; return; }
 
-    var assets = getAssets();
-    if (editingId) {
-      var idx = assets.findIndex(function (a) { return a.id === editingId; });
-      if (idx !== -1) {
-        assets[idx] = Object.assign({}, assets[idx], { name: name, ip: ip, type: form.elements['asset-type'].value, status: form.elements['asset-status'].value, notes: form.elements['asset-notes'].value.trim(), updatedAt: new Date().toISOString() });
-        window.showToast('Asset updated', 'success');
+    var payload = {
+      name: name,
+      ip: ip,
+      type: form.elements['asset-type'].value,
+      status: form.elements['asset-status'].value,
+      notes: form.elements['asset-notes'].value.trim()
+    };
+
+    var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+      ? window.NAY.auth.authFetch
+      : fetch;
+
+    try {
+      if (editingId) {
+        var res = await fetchFn('/api/assets/' + editingId, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (res.ok) {
+          window.showToast('Asset updated in database', 'success');
+        } else {
+          var data = await res.json().catch(function () { return {}; });
+          window.showToast(data.error || 'Update failed', 'error');
+        }
+      } else {
+        var res = await fetchFn('/api/assets', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (res.ok) {
+          window.showToast('Asset created in database', 'success');
+        } else {
+          var data = await res.json().catch(function () { return {}; });
+          window.showToast(data.error || 'Creation failed', 'error');
+        }
       }
-    } else {
-      assets.unshift({ id: crypto.randomUUID(), name: name, ip: ip, type: form.elements['asset-type'].value, status: form.elements['asset-status'].value, notes: form.elements['asset-notes'].value.trim(), createdAt: new Date().toISOString() });
-      window.showToast('Asset added', 'success');
+      await loadAssetsFromAPI();
+    } catch (err) {
+      window.showToast('Communication error: ' + err.message, 'error');
     }
-    saveAssets(assets);
+
     closeAssetModal();
-    renderAssets();
   }
 
   /* ── Global API (called from inline onclick) ── */
@@ -203,11 +256,23 @@ window.NAY = window.NAY || {};
     overlay.classList.add('open');
     var btn = document.getElementById('asset-confirm-btn');
     if (btn) {
-      btn.onclick = function () {
-        saveAssets(getAssets().filter(function (a) { return a.id !== id; }));
+      btn.onclick = async function () {
+        var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+          ? window.NAY.auth.authFetch
+          : fetch;
+        try {
+          var res = await fetchFn('/api/assets/' + id, { method: 'DELETE' });
+          if (res.ok) {
+            window.showToast('Asset removed from database', 'info');
+          } else {
+            var data = await res.json().catch(function () { return {}; });
+            window.showToast(data.error || 'Delete failed', 'error');
+          }
+          await loadAssetsFromAPI();
+        } catch (e) {
+          window.showToast('Delete error: ' + e.message, 'error');
+        }
         overlay.classList.remove('open');
-        renderAssets();
-        window.showToast('Asset removed', 'info');
       };
     }
   }
@@ -215,6 +280,10 @@ window.NAY = window.NAY || {};
   /* ── Init ── */
   function initAssets() {
     renderAssets();
+    loadAssetsFromAPI();
+
+    window.addEventListener('sse:asset_created', loadAssetsFromAPI);
+    window.addEventListener('sse:asset_updated', loadAssetsFromAPI);
 
     var addBtn  = document.getElementById('add-asset-btn');
     var closeBtn = document.getElementById('asset-modal-close');

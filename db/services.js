@@ -1,0 +1,769 @@
+/**
+ * db/services.js — Unified Data Access Layer for SENTIQ
+ * Parameterized queries, transaction safety, and referential integrity
+ */
+
+'use strict';
+
+const crypto = require('crypto');
+const { getDatabase } = require('./database');
+
+// ── Dashboard Service ──
+const dashboardService = {
+  getSummary() {
+    const db = getDatabase();
+    const eventsCount = db.prepare('SELECT COUNT(*) AS count FROM security_events').get().count;
+    const threatsCount = db.prepare('SELECT COUNT(*) AS count FROM threat_indicators').get().count;
+    const alertsCount = db.prepare('SELECT COUNT(*) AS count FROM detection_alerts').get().count;
+    const openIncidents = db.prepare("SELECT COUNT(*) AS count FROM incidents WHERE status IN ('open', 'investigating')").get().count;
+    const criticalIncidents = db.prepare("SELECT COUNT(*) AS count FROM incidents WHERE severity = 'critical'").get().count;
+    const resolvedIncidents = db.prepare("SELECT COUNT(*) AS count FROM incidents WHERE status IN ('resolved', 'closed', 'contained')").get().count;
+    const assetsCount = db.prepare('SELECT COUNT(*) AS count FROM assets').get().count;
+    const highRiskAssets = db.prepare("SELECT COUNT(*) AS count FROM assets WHERE status IN ('warning', 'critical') OR criticality = 'critical'").get().count;
+    const activeSoarBlocks = db.prepare("SELECT COUNT(*) AS count FROM response_actions WHERE status = 'contained'").get().count;
+
+    return {
+      totalEvents: eventsCount,
+      totalThreats: threatsCount,
+      detectionAlerts: alertsCount,
+      openIncidents: openIncidents,
+      criticalIncidents: criticalIncidents,
+      resolvedIncidents: resolvedIncidents,
+      totalAssets: assetsCount,
+      highRiskAssets: highRiskAssets,
+      activeSoarBlocks: activeSoarBlocks,
+      timestamp: new Date().toISOString()
+    };
+  },
+
+  getThreatStatistics() {
+    const db = getDatabase();
+    const severityRows = db.prepare(`
+      SELECT severity, COUNT(*) AS count
+      FROM threat_indicators
+      GROUP BY severity
+    `).all();
+
+    const typeRows = db.prepare(`
+      SELECT indicator_type, COUNT(*) AS count
+      FROM threat_indicators
+      GROUP BY indicator_type
+    `).all();
+
+    const severityMap = { critical: 0, high: 0, medium: 0, low: 0 };
+    for (const r of severityRows) {
+      if (severityMap[r.severity.toLowerCase()] !== undefined) {
+        severityMap[r.severity.toLowerCase()] = r.count;
+      }
+    }
+
+    const typeMap = {};
+    for (const r of typeRows) {
+      typeMap[r.indicator_type] = r.count;
+    }
+
+    return {
+      bySeverity: severityMap,
+      byType: typeMap,
+      total: db.prepare('SELECT COUNT(*) AS count FROM threat_indicators').get().count
+    };
+  },
+
+  getIncidentStatistics() {
+    const db = getDatabase();
+    const statusRows = db.prepare(`
+      SELECT status, COUNT(*) AS count
+      FROM incidents
+      GROUP BY status
+    `).all();
+
+    const severityRows = db.prepare(`
+      SELECT severity, COUNT(*) AS count
+      FROM incidents
+      GROUP BY severity
+    `).all();
+
+    const categoryRows = db.prepare(`
+      SELECT category, COUNT(*) AS count
+      FROM incidents
+      GROUP BY category
+    `).all();
+
+    const statusMap = { open: 0, investigating: 0, contained: 0, resolved: 0, closed: 0 };
+    for (const r of statusRows) {
+      if (statusMap[r.status.toLowerCase()] !== undefined) {
+        statusMap[r.status.toLowerCase()] = r.count;
+      }
+    }
+
+    const severityMap = { critical: 0, high: 0, medium: 0, low: 0 };
+    for (const r of severityRows) {
+      if (severityMap[r.severity.toLowerCase()] !== undefined) {
+        severityMap[r.severity.toLowerCase()] = r.count;
+      }
+    }
+
+    const categories = {};
+    for (const r of categoryRows) {
+      categories[r.category] = r.count;
+    }
+
+    return {
+      byStatus: statusMap,
+      bySeverity: severityMap,
+      byCategory: categories,
+      total: db.prepare('SELECT COUNT(*) AS count FROM incidents').get().count
+    };
+  },
+
+  getAssetRisk() {
+    const db = getDatabase();
+    const assets = db.prepare('SELECT * FROM assets').all();
+    const incidents = db.prepare('SELECT id, severity, status, target_host FROM incidents').all();
+
+    return assets.map(a => {
+      let riskScore = 15;
+      if (a.criticality === 'critical') riskScore += 35;
+      else if (a.criticality === 'high') riskScore += 25;
+      else if (a.criticality === 'medium') riskScore += 15;
+
+      if (a.status === 'warning') riskScore += 20;
+      if (a.status === 'critical') riskScore += 40;
+
+      // Check linked incidents
+      const linked = incidents.filter(i => (i.target_host && i.target_host.toLowerCase().includes(a.name.toLowerCase().split(' ')[0])));
+      for (const inc of linked) {
+        if (inc.status === 'open') {
+          if (inc.severity === 'critical') riskScore += 30;
+          else if (inc.severity === 'high') riskScore += 20;
+          else riskScore += 10;
+        } else if (inc.status === 'contained') {
+          riskScore += 5;
+        }
+      }
+
+      return {
+        ...a,
+        riskScore: Math.min(riskScore, 100),
+        linkedIncidentsCount: linked.length
+      };
+    }).sort((a, b) => b.riskScore - a.riskScore);
+  },
+
+  getRecentActivity(limit = 10) {
+    const db = getDatabase();
+    const recentIncidents = db.prepare(`
+      SELECT id, title, severity, status, created_at AS timestamp, 'incident' AS activity_type
+      FROM incidents
+      ORDER BY created_at DESC
+      LIMIT ?
+    `).all(limit);
+
+    const recentActions = db.prepare(`
+      SELECT id, action_type AS title, 'high' AS severity, status, created_at AS timestamp, 'soar' AS activity_type
+      FROM response_actions
+      ORDER BY created_at DESC
+      LIMIT ?
+    `).all(limit);
+
+    const recentAudit = db.prepare(`
+      SELECT id, action AS title, severity, 'completed' AS status, created_at AS timestamp, 'audit' AS activity_type
+      FROM audit_logs
+      ORDER BY created_at DESC
+      LIMIT ?
+    `).all(limit);
+
+    return [...recentIncidents, ...recentActions, ...recentAudit]
+      .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp))
+      .slice(0, limit);
+  }
+};
+
+// ── Threat Intelligence Service ──
+const threatService = {
+  listThreats(filters = {}) {
+    const db = getDatabase();
+    let query = 'SELECT * FROM threat_indicators WHERE 1=1';
+    const params = [];
+
+    if (filters.search) {
+      query += ' AND (indicator_value LIKE ? OR actor LIKE ? OR cve LIKE ? OR threat_type LIKE ?)';
+      const s = `%${filters.search}%`;
+      params.push(s, s, s, s);
+    }
+    if (filters.severity) {
+      query += ' AND LOWER(severity) = LOWER(?)';
+      params.push(filters.severity);
+    }
+    if (filters.type) {
+      query += ' AND LOWER(indicator_type) = LOWER(?)';
+      params.push(filters.type);
+    }
+    if (filters.status) {
+      query += ' AND LOWER(status) = LOWER(?)';
+      params.push(filters.status);
+    }
+
+    query += ' ORDER BY created_at DESC';
+
+    if (filters.limit) {
+      query += ' LIMIT ?';
+      params.push(parseInt(filters.limit, 10));
+      if (filters.offset) {
+        query += ' OFFSET ?';
+        params.push(parseInt(filters.offset, 10));
+      }
+    }
+
+    const threats = db.prepare(query).all(...params);
+    const total = db.prepare('SELECT COUNT(*) AS count FROM threat_indicators').get().count;
+
+    return { total, threats };
+  },
+
+  getThreat(id) {
+    const db = getDatabase();
+    return db.prepare('SELECT * FROM threat_indicators WHERE id = ?').get(id) || null;
+  },
+
+  createThreat(data) {
+    const db = getDatabase();
+    const id = data.id || 'ti-' + crypto.randomUUID().slice(0, 8);
+    const now = new Date().toISOString();
+
+    const insert = db.prepare(`
+      INSERT INTO threat_indicators (
+        id, indicator_value, indicator_type, threat_type, category, severity,
+        confidence, actor, cve, origin_country, protocol, port, status, description, source_id, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    insert.run(
+      id,
+      data.indicator_value || data.ioc || data.value,
+      data.indicator_type || data.iocType || data.type || 'IP',
+      data.threat_type || data.type || 'Malicious Activity',
+      data.category || 'General Threat',
+      data.severity || 'medium',
+      parseInt(data.confidence || 85, 10),
+      data.actor || 'Unknown Actor',
+      data.cve || 'N/A',
+      data.origin_country || data.origin || 'Unknown',
+      data.protocol || 'TCP',
+      data.port ? parseInt(data.port, 10) : null,
+      data.status || 'Active',
+      data.description || '',
+      data.source_id || 'src-internal',
+      now,
+      now
+    );
+
+    return this.getThreat(id);
+  },
+
+  updateThreat(id, data) {
+    const db = getDatabase();
+    const existing = this.getThreat(id);
+    if (!existing) return null;
+
+    const now = new Date().toISOString();
+    const update = db.prepare(`
+      UPDATE threat_indicators SET
+        indicator_value = ?, indicator_type = ?, threat_type = ?, category = ?,
+        severity = ?, confidence = ?, actor = ?, cve = ?, origin_country = ?,
+        protocol = ?, port = ?, status = ?, description = ?, updated_at = ?
+      WHERE id = ?
+    `);
+
+    update.run(
+      data.indicator_value || data.ioc || data.value || existing.indicator_value,
+      data.indicator_type || data.iocType || data.type || existing.indicator_type,
+      data.threat_type || existing.threat_type,
+      data.category || existing.category,
+      data.severity || existing.severity,
+      parseInt(data.confidence || existing.confidence, 10),
+      data.actor || existing.actor,
+      data.cve || existing.cve,
+      data.origin_country || data.origin || existing.origin_country,
+      data.protocol || existing.protocol,
+      data.port !== undefined ? parseInt(data.port, 10) : existing.port,
+      data.status || existing.status,
+      data.description !== undefined ? data.description : existing.description,
+      now,
+      id
+    );
+
+    return this.getThreat(id);
+  },
+
+  deleteThreat(id) {
+    const db = getDatabase();
+    const existing = this.getThreat(id);
+    if (!existing) return false;
+
+    db.prepare('DELETE FROM threat_indicators WHERE id = ?').run(id);
+    return true;
+  }
+};
+
+// ── Incidents Service ──
+const incidentService = {
+  listIncidents(filters = {}) {
+    const db = getDatabase();
+    let query = 'SELECT * FROM incidents WHERE 1=1';
+    const params = [];
+
+    if (filters.search) {
+      query += ' AND (title LIKE ? OR description LIKE ? OR source_ip LIKE ? OR target_host LIKE ?)';
+      const s = `%${filters.search}%`;
+      params.push(s, s, s, s);
+    }
+    if (filters.status) {
+      query += ' AND LOWER(status) = LOWER(?)';
+      params.push(filters.status);
+    }
+    if (filters.severity) {
+      query += ' AND LOWER(severity) = LOWER(?)';
+      params.push(filters.severity);
+    }
+
+    query += ' ORDER BY created_at DESC';
+
+    const incidents = db.prepare(query).all(...params);
+    const total = db.prepare('SELECT COUNT(*) AS count FROM incidents').get().count;
+
+    return { total, incidents };
+  },
+
+  getIncident(id) {
+    const db = getDatabase();
+    const inc = db.prepare('SELECT * FROM incidents WHERE id = ?').get(id);
+    if (!inc) return null;
+
+    const timeline = db.prepare('SELECT * FROM incident_timeline WHERE incident_id = ? ORDER BY created_at ASC').all(id);
+    const comments = db.prepare('SELECT * FROM incident_comments WHERE incident_id = ? ORDER BY created_at ASC').all(id);
+    const assets = db.prepare(`
+      SELECT a.*, ia.relationship_type
+      FROM incident_assets ia
+      JOIN assets a ON ia.asset_id = a.id
+      WHERE ia.incident_id = ?
+    `).all(id);
+    const indicators = db.prepare(`
+      SELECT ti.*
+      FROM incident_indicators ii
+      JOIN threat_indicators ti ON ii.indicator_id = ti.id
+      WHERE ii.incident_id = ?
+    `).all(id);
+
+    return {
+      ...inc,
+      timeline,
+      comments,
+      assets,
+      indicators
+    };
+  },
+
+  createIncident(data, actor = 'System') {
+    const db = getDatabase();
+    const id = data.id || 'inc-' + crypto.randomUUID().slice(0, 8);
+    const now = new Date().toISOString();
+
+    const insert = db.prepare(`
+      INSERT INTO incidents (
+        id, title, category, severity, status, assignee, description,
+        mitre_tactic, source_ip, target_host, attack_chain_id, created_by, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    insert.run(
+      id,
+      data.title,
+      data.category || 'General Incident',
+      data.severity || 'medium',
+      data.status || 'open',
+      data.assignee || 'Unassigned',
+      data.description || '',
+      data.mitre_tactic || data.mitreTactic || 'General Attack Tactic',
+      data.source_ip || data.sourceIp || null,
+      data.target_host || data.targetHost || null,
+      data.attack_chain_id || data.attackChainId || null,
+      actor,
+      now,
+      now
+    );
+
+    // Initial timeline record
+    const insertTl = db.prepare(`
+      INSERT INTO incident_timeline (id, incident_id, event_type, description, actor, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `);
+    insertTl.run(`tl-${id}-01`, id, 'created', `Incident created with severity [${data.severity || 'medium'}].`, actor, now);
+
+    // Link asset if specified
+    if (data.asset_id || data.assetId) {
+      db.prepare('INSERT OR IGNORE INTO incident_assets (incident_id, asset_id, relationship_type) VALUES (?, ?, ?)').run(id, data.asset_id || data.assetId, 'target');
+    }
+
+    return this.getIncident(id);
+  },
+
+  updateIncident(id, data, actor = 'System') {
+    const db = getDatabase();
+    const existing = db.prepare('SELECT * FROM incidents WHERE id = ?').get(id);
+    if (!existing) return null;
+
+    const now = new Date().toISOString();
+    const newStatus = data.status || existing.status;
+    const newSeverity = data.severity || existing.severity;
+    const newAssignee = data.assignee || existing.assignee;
+
+    const update = db.prepare(`
+      UPDATE incidents SET
+        title = ?, category = ?, severity = ?, status = ?, assignee = ?,
+        description = ?, mitre_tactic = ?, source_ip = ?, target_host = ?, updated_at = ?
+      WHERE id = ?
+    `);
+
+    update.run(
+      data.title || existing.title,
+      data.category || existing.category,
+      newSeverity,
+      newStatus,
+      newAssignee,
+      data.description !== undefined ? data.description : existing.description,
+      data.mitre_tactic || data.mitreTactic || existing.mitre_tactic,
+      data.source_ip || data.sourceIp || existing.source_ip,
+      data.target_host || data.targetHost || existing.target_host,
+      now,
+      id
+    );
+
+    // Log timeline on status change
+    if (newStatus !== existing.status) {
+      db.prepare(`
+        INSERT INTO incident_timeline (id, incident_id, event_type, description, actor, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(`tl-${crypto.randomUUID().slice(0, 8)}`, id, 'status_change', `Status transitioned from [${existing.status}] to [${newStatus}].`, actor, now);
+    }
+
+    // Log timeline on assignment change
+    if (newAssignee !== existing.assignee) {
+      db.prepare(`
+        INSERT INTO incident_timeline (id, incident_id, event_type, description, actor, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(`tl-${crypto.randomUUID().slice(0, 8)}`, id, 'assigned', `Assigned to analyst [${newAssignee}].`, actor, now);
+    }
+
+    return this.getIncident(id);
+  },
+
+  deleteIncident(id) {
+    const db = getDatabase();
+    const existing = db.prepare('SELECT id FROM incidents WHERE id = ?').get(id);
+    if (!existing) return false;
+
+    db.prepare('DELETE FROM incidents WHERE id = ?').run(id);
+    return true;
+  },
+
+  assignIncident(id, assignee, actor = 'System') {
+    return this.updateIncident(id, { assignee }, actor);
+  },
+
+  addComment(incidentId, { userId, authorName, comment }) {
+    const db = getDatabase();
+    const id = 'cmt-' + crypto.randomUUID().slice(0, 8);
+    const now = new Date().toISOString();
+
+    db.prepare(`
+      INSERT INTO incident_comments (id, incident_id, user_id, author_name, comment, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(id, incidentId, userId || null, authorName || 'Analyst', comment, now);
+
+    db.prepare(`
+      INSERT INTO incident_timeline (id, incident_id, event_type, description, actor, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(`tl-${id}`, incidentId, 'comment_added', `Analyst note added by ${authorName}.`, authorName, now);
+
+    return db.prepare('SELECT * FROM incident_comments WHERE id = ?').get(id);
+  },
+
+  getTimeline(incidentId) {
+    const db = getDatabase();
+    return db.prepare('SELECT * FROM incident_timeline WHERE incident_id = ? ORDER BY created_at ASC').all(incidentId);
+  }
+};
+
+// ── Asset Service ──
+const assetService = {
+  listAssets() {
+    const db = getDatabase();
+    return db.prepare('SELECT * FROM assets ORDER BY created_at DESC').all();
+  },
+
+  getAsset(id) {
+    const db = getDatabase();
+    const asset = db.prepare('SELECT * FROM assets WHERE id = ?').get(id);
+    if (!asset) return null;
+
+    const linkedIncidents = db.prepare(`
+      SELECT i.*, ia.relationship_type
+      FROM incident_assets ia
+      JOIN incidents i ON ia.incident_id = i.id
+      WHERE ia.asset_id = ?
+    `).all(id);
+
+    return { ...asset, linkedIncidents };
+  },
+
+  createAsset(data) {
+    const db = getDatabase();
+    const id = data.id || 'asset-' + crypto.randomUUID().slice(0, 8);
+    const now = new Date().toISOString();
+
+    db.prepare(`
+      INSERT INTO assets (id, name, ip, type, status, criticality, owner, location, notes, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      data.name,
+      data.ip || null,
+      data.type || 'server',
+      data.status || 'online',
+      data.criticality || 'medium',
+      data.owner || null,
+      data.location || null,
+      data.notes || null,
+      now,
+      now
+    );
+
+    return this.getAsset(id);
+  },
+
+  updateAsset(id, data) {
+    const db = getDatabase();
+    const existing = db.prepare('SELECT * FROM assets WHERE id = ?').get(id);
+    if (!existing) return null;
+
+    const now = new Date().toISOString();
+    db.prepare(`
+      UPDATE assets SET
+        name = ?, ip = ?, type = ?, status = ?, criticality = ?,
+        owner = ?, location = ?, notes = ?, updated_at = ?
+      WHERE id = ?
+    `).run(
+      data.name || existing.name,
+      data.ip !== undefined ? data.ip : existing.ip,
+      data.type || existing.type,
+      data.status || existing.status,
+      data.criticality || existing.criticality,
+      data.owner !== undefined ? data.owner : existing.owner,
+      data.location !== undefined ? data.location : existing.location,
+      data.notes !== undefined ? data.notes : existing.notes,
+      now,
+      id
+    );
+
+    return this.getAsset(id);
+  },
+
+  deleteAsset(id) {
+    const db = getDatabase();
+    const existing = db.prepare('SELECT id FROM assets WHERE id = ?').get(id);
+    if (!existing) return false;
+
+    db.prepare('DELETE FROM assets WHERE id = ?').run(id);
+    return true;
+  }
+};
+
+// ── Detection Rules Service ──
+const ruleService = {
+  listRules() {
+    const db = getDatabase();
+    return db.prepare('SELECT * FROM detection_rules ORDER BY created_at DESC').all();
+  },
+
+  getRule(id) {
+    const db = getDatabase();
+    return db.prepare('SELECT * FROM detection_rules WHERE id = ?').get(id) || null;
+  },
+
+  createRule(data, userId = null) {
+    const db = getDatabase();
+    const id = data.id || 'rule-' + crypto.randomUUID().slice(0, 8);
+    const now = new Date().toISOString();
+
+    db.prepare(`
+      INSERT INTO detection_rules (id, name, condition, severity, mitre_technique, status, created_by, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      data.name,
+      data.condition,
+      data.severity || 'medium',
+      data.mitre_technique || data.mitreTechnique || null,
+      data.status || 'active',
+      userId,
+      now,
+      now
+    );
+
+    return this.getRule(id);
+  },
+
+  updateRule(id, data) {
+    const db = getDatabase();
+    const existing = this.getRule(id);
+    if (!existing) return null;
+
+    const now = new Date().toISOString();
+    db.prepare(`
+      UPDATE detection_rules SET
+        name = ?, condition = ?, severity = ?, mitre_technique = ?, status = ?, updated_at = ?
+      WHERE id = ?
+    `).run(
+      data.name || existing.name,
+      data.condition || existing.condition,
+      data.severity || existing.severity,
+      data.mitre_technique !== undefined ? data.mitre_technique : existing.mitre_technique,
+      data.status || existing.status,
+      now,
+      id
+    );
+
+    return this.getRule(id);
+  },
+
+  deleteRule(id) {
+    const db = getDatabase();
+    const existing = this.getRule(id);
+    if (!existing) return false;
+
+    db.prepare('DELETE FROM detection_rules WHERE id = ?').run(id);
+    return true;
+  },
+
+  listAlerts() {
+    const db = getDatabase();
+    return db.prepare(`
+      SELECT da.*, dr.name AS rule_name
+      FROM detection_alerts da
+      LEFT JOIN detection_rules dr ON da.rule_id = dr.id
+      ORDER BY da.created_at DESC
+      LIMIT 100
+    `).all();
+  }
+};
+
+// ── Notifications Service ──
+const notificationService = {
+  listNotifications(limit = 50) {
+    const db = getDatabase();
+    const notifs = db.prepare('SELECT * FROM notifications ORDER BY created_at DESC LIMIT ?').all(limit);
+    const unreadCount = db.prepare('SELECT COUNT(*) AS count FROM notifications WHERE is_read = 0').get().count;
+    return { notifications: notifs, unreadCount };
+  },
+
+  markRead(id) {
+    const db = getDatabase();
+    db.prepare('UPDATE notifications SET is_read = 1 WHERE id = ?').run(id);
+    return true;
+  },
+
+  markAllRead() {
+    const db = getDatabase();
+    db.prepare('UPDATE notifications SET is_read = 1 WHERE is_read = 0').run();
+    return true;
+  },
+
+  createNotification({ title, message, type = 'info', link = null, userId = null }) {
+    const db = getDatabase();
+    const id = 'notif-' + crypto.randomUUID().slice(0, 8);
+    const now = new Date().toISOString();
+
+    db.prepare(`
+      INSERT INTO notifications (id, user_id, title, message, type, is_read, link, created_at)
+      VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+    `).run(id, userId, title, message, type, link, now);
+
+    return db.prepare('SELECT * FROM notifications WHERE id = ?').get(id);
+  }
+};
+
+// ── SOAR & Response Actions Service ──
+const soarService = {
+  recordAction({ actionType, target, incidentId = null, actorId = null, actorEmail, actorRole, status = 'contained', resultMessage, approvedBy = null }) {
+    const db = getDatabase();
+    const id = 'soar-' + crypto.randomUUID().slice(0, 8);
+    const now = new Date().toISOString();
+
+    db.prepare(`
+      INSERT INTO response_actions (
+        id, action_type, target, incident_id, actor_id, actor_email, actor_role,
+        status, result_message, approved_by, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(id, actionType, target, incidentId, actorId, actorEmail, actorRole, status, resultMessage, approvedBy, now);
+
+    return db.prepare('SELECT * FROM response_actions WHERE id = ?').get(id);
+  },
+
+  getStatus() {
+    const db = getDatabase();
+    const blockedIps = db.prepare("SELECT target FROM response_actions WHERE action_type = 'block_ip' AND status = 'contained'").all().map(r => r.target);
+    const isolatedHosts = db.prepare("SELECT target FROM response_actions WHERE action_type = 'isolate_host' AND status = 'contained'").all().map(r => r.target);
+    const revokedUsers = db.prepare("SELECT target FROM response_actions WHERE action_type = 'revoke_user' AND status = 'contained'").all().map(r => r.target);
+
+    return {
+      blockedIpsCount: blockedIps.length,
+      isolatedHostsCount: isolatedHosts.length,
+      revokedUsersCount: revokedUsers.length,
+      soarRules: {
+        blockedIps,
+        isolatedHosts,
+        revokedUsers
+      }
+    };
+  }
+};
+
+// ── Full System Data Export Service ──
+const exportService = {
+  getFullExport() {
+    const db = getDatabase();
+    return {
+      platform: 'SENTIQ - Unified Cyber Defense Platform',
+      exportTimestamp: new Date().toISOString(),
+      schemaVersion: '2.0.0-sqlite',
+      counts: {
+        incidents: db.prepare('SELECT COUNT(*) AS c FROM incidents').get().c,
+        threats: db.prepare('SELECT COUNT(*) AS c FROM threat_indicators').get().c,
+        assets: db.prepare('SELECT COUNT(*) AS c FROM assets').get().c,
+        rules: db.prepare('SELECT COUNT(*) AS c FROM detection_rules').get().c,
+        soarActions: db.prepare('SELECT COUNT(*) AS c FROM response_actions').get().c,
+        auditLogs: db.prepare('SELECT COUNT(*) AS c FROM audit_logs').get().c
+      },
+      data: {
+        incidents: db.prepare('SELECT * FROM incidents ORDER BY created_at DESC').all(),
+        threatIndicators: db.prepare('SELECT * FROM threat_indicators ORDER BY created_at DESC').all(),
+        assets: db.prepare('SELECT * FROM assets ORDER BY created_at DESC').all(),
+        detectionRules: db.prepare('SELECT * FROM detection_rules ORDER BY created_at DESC').all(),
+        responseActions: db.prepare('SELECT * FROM response_actions ORDER BY created_at DESC').all(),
+        auditLogs: db.prepare('SELECT id, action, severity, user_email, user_role, ip_address, created_at FROM audit_logs ORDER BY created_at DESC LIMIT 200').all()
+      }
+    };
+  }
+};
+
+module.exports = {
+  dashboardService,
+  threatService,
+  incidentService,
+  assetService,
+  ruleService,
+  notificationService,
+  soarService,
+  exportService
+};

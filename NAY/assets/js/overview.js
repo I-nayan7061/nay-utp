@@ -21,10 +21,16 @@ window.NAY = window.NAY || {};
   }
 
   function getStoredFeed() {
+    if (window.NAY && window.NAY.threatFeed && typeof window.NAY.threatFeed.getFeed === 'function') {
+      return window.NAY.threatFeed.getFeed();
+    }
     try { return JSON.parse(localStorage.getItem('nay_threat_feed') || '[]'); } catch (e) { return []; }
   }
 
   function getStoredAssets() {
+    if (window.NAY && window.NAY.assets && typeof window.NAY.assets.getAssets === 'function') {
+      return window.NAY.assets.getAssets();
+    }
     try { return JSON.parse(localStorage.getItem('nay_assets') || '[]'); } catch (e) { return []; }
   }
 

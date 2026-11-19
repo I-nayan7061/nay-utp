@@ -1,0 +1,275 @@
+-- =====================================================================
+-- SENTIQ (NAY UTP) — Unified Relational Database Schema (SQLite 3 / node:sqlite)
+-- Architecture Phase 2: Relational Data Model & Unified Persistence
+-- =====================================================================
+
+PRAGMA foreign_keys = ON;
+
+-- 1. Roles & Permissions (RBAC)
+CREATE TABLE IF NOT EXISTS roles (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS permissions (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT
+);
+
+CREATE TABLE IF NOT EXISTS role_permissions (
+  role_id TEXT NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+  permission_id TEXT NOT NULL REFERENCES permissions(id) ON DELETE CASCADE,
+  PRIMARY KEY (role_id, permission_id)
+);
+
+-- 2. Users & Sessions
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  full_name TEXT NOT NULL,
+  email TEXT UNIQUE NOT NULL,
+  organization TEXT NOT NULL,
+  role_id TEXT NOT NULL REFERENCES roles(id),
+  password_hash TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS user_sessions (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  ip_address TEXT,
+  user_agent TEXT,
+  status TEXT NOT NULL DEFAULT 'active',
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 3. Assets & Inventory
+CREATE TABLE IF NOT EXISTS assets (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  ip TEXT,
+  type TEXT NOT NULL, -- server, network, endpoint, database, cloud
+  status TEXT NOT NULL DEFAULT 'online', -- online, warning, critical, offline
+  criticality TEXT NOT NULL DEFAULT 'medium', -- low, medium, high, critical
+  owner TEXT,
+  location TEXT,
+  notes TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 4. Threat Intelligence Sources & Indicators
+CREATE TABLE IF NOT EXISTS threat_sources (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  source_type TEXT NOT NULL, -- internal, curated, feed, osint, vendor
+  url TEXT,
+  confidence_rating REAL DEFAULT 1.0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS threat_indicators (
+  id TEXT PRIMARY KEY,
+  indicator_value TEXT NOT NULL,
+  indicator_type TEXT NOT NULL, -- IP, Domain, Port, URL, Hash
+  threat_type TEXT,            -- Command Injection, SQL Injection, C2 Beacon, Brute Force, etc.
+  category TEXT,               -- Web Shell / C2, Cobalt Strike C2, Exfiltration Gateway, etc.
+  severity TEXT NOT NULL DEFAULT 'medium', -- low, medium, high, critical
+  confidence INTEGER NOT NULL DEFAULT 85,
+  actor TEXT,
+  cve TEXT,
+  origin_country TEXT,
+  protocol TEXT,
+  port INTEGER,
+  status TEXT NOT NULL DEFAULT 'Active', -- Active, Revoked, Under Investigation
+  description TEXT,
+  source_id TEXT REFERENCES threat_sources(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 5. Security Events (Telemetry Stream)
+CREATE TABLE IF NOT EXISTS security_events (
+  id TEXT PRIMARY KEY,
+  event_type TEXT NOT NULL, -- LOGON, AUTH_FAILED, PORT_SCAN, PROCESS_CREATE, C2_BEACON, etc.
+  source_ip TEXT,
+  dest_ip TEXT,
+  dest_port INTEGER,
+  target_host TEXT,
+  username TEXT,
+  command_line TEXT,
+  domain TEXT,
+  severity TEXT NOT NULL DEFAULT 'low',
+  soar_status TEXT,
+  matched_ioc_id TEXT REFERENCES threat_indicators(id) ON DELETE SET NULL,
+  raw_payload TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 6. Detection Rules & Alerts
+CREATE TABLE IF NOT EXISTS detection_rules (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  condition TEXT NOT NULL,
+  severity TEXT NOT NULL DEFAULT 'medium',
+  status TEXT NOT NULL DEFAULT 'active', -- active, disabled
+  mitre_technique TEXT,
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS detection_alerts (
+  id TEXT PRIMARY KEY,
+  rule_id TEXT REFERENCES detection_rules(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  severity TEXT NOT NULL,
+  triggering_event_id TEXT REFERENCES security_events(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'new', -- new, investigating, closed, incident_created
+  details TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 7. Incidents & Associated Entities
+CREATE TABLE IF NOT EXISTS incidents (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  category TEXT NOT NULL,
+  severity TEXT NOT NULL DEFAULT 'medium', -- low, medium, high, critical
+  status TEXT NOT NULL DEFAULT 'open',     -- open, investigating, contained, resolved, closed
+  assignee TEXT,
+  description TEXT,
+  mitre_tactic TEXT,
+  source_ip TEXT,
+  target_host TEXT,
+  attack_chain_id TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Many-to-Many: Incidents <-> Assets
+CREATE TABLE IF NOT EXISTS incident_assets (
+  incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+  asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+  relationship_type TEXT DEFAULT 'target', -- target, source, compromised, investigated
+  PRIMARY KEY (incident_id, asset_id)
+);
+
+-- Many-to-Many: Incidents <-> Threat Indicators
+CREATE TABLE IF NOT EXISTS incident_indicators (
+  incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+  indicator_id TEXT NOT NULL REFERENCES threat_indicators(id) ON DELETE CASCADE,
+  PRIMARY KEY (incident_id, indicator_id)
+);
+
+-- Chronological Incident Timeline
+CREATE TABLE IF NOT EXISTS incident_timeline (
+  id TEXT PRIMARY KEY,
+  incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+  event_type TEXT NOT NULL, -- created, status_change, assigned, containment, comment_added, alert_correlated
+  description TEXT NOT NULL,
+  actor TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Incident Analyst Comments
+CREATE TABLE IF NOT EXISTS incident_comments (
+  id TEXT PRIMARY KEY,
+  incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  author_name TEXT NOT NULL,
+  comment TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Incident Evidence Artifacts
+CREATE TABLE IF NOT EXISTS incident_evidence (
+  id TEXT PRIMARY KEY,
+  incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+  evidence_type TEXT NOT NULL, -- pcap, log_snippet, memory_dump, hash, file
+  description TEXT NOT NULL,
+  data TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 8. Correlation Groups & Relationships
+CREATE TABLE IF NOT EXISTS correlation_groups (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  mitre_chain TEXT,
+  confidence REAL DEFAULT 0.9,
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS correlation_events (
+  correlation_group_id TEXT NOT NULL REFERENCES correlation_groups(id) ON DELETE CASCADE,
+  incident_id TEXT REFERENCES incidents(id) ON DELETE CASCADE,
+  event_id TEXT REFERENCES security_events(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (correlation_group_id, incident_id, event_id)
+);
+
+-- 9. Notifications
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  type TEXT NOT NULL DEFAULT 'info', -- info, warning, critical, success
+  is_read INTEGER NOT NULL DEFAULT 0,
+  link TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 10. Audit Logging
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id TEXT PRIMARY KEY,
+  action TEXT NOT NULL,
+  severity TEXT NOT NULL DEFAULT 'info',
+  user_id TEXT,
+  user_email TEXT,
+  user_role TEXT,
+  ip_address TEXT,
+  details TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 11. SOAR Response Actions
+CREATE TABLE IF NOT EXISTS response_actions (
+  id TEXT PRIMARY KEY,
+  action_type TEXT NOT NULL, -- block_ip, isolate_host, revoke_user
+  target TEXT NOT NULL,
+  incident_id TEXT REFERENCES incidents(id) ON DELETE SET NULL,
+  actor_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  actor_email TEXT NOT NULL,
+  actor_role TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'contained', -- pending_approval, contained, reverted
+  result_message TEXT,
+  approved_by TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- =====================================================================
+-- Performance & Query Optimization Indexes
+-- =====================================================================
+CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+CREATE INDEX IF NOT EXISTS idx_threat_indicators_val ON threat_indicators(indicator_value);
+CREATE INDEX IF NOT EXISTS idx_threat_indicators_type ON threat_indicators(indicator_type);
+CREATE INDEX IF NOT EXISTS idx_threat_indicators_severity ON threat_indicators(severity);
+CREATE INDEX IF NOT EXISTS idx_security_events_created ON security_events(created_at);
+CREATE INDEX IF NOT EXISTS idx_security_events_type ON security_events(event_type);
+CREATE INDEX IF NOT EXISTS idx_security_events_source_ip ON security_events(source_ip);
+CREATE INDEX IF NOT EXISTS idx_incidents_status ON incidents(status);
+CREATE INDEX IF NOT EXISTS idx_incidents_severity ON incidents(severity);
+CREATE INDEX IF NOT EXISTS idx_incidents_created ON incidents(created_at);
+CREATE INDEX IF NOT EXISTS idx_incident_timeline_inc ON incident_timeline(incident_id);
+CREATE INDEX IF NOT EXISTS idx_incident_comments_inc ON incident_comments(incident_id);
+CREATE INDEX IF NOT EXISTS idx_notifications_read ON notifications(is_read);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at);
+CREATE INDEX IF NOT EXISTS idx_response_actions_target ON response_actions(target);

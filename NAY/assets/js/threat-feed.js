@@ -124,22 +124,65 @@ window.NAY = window.NAY || {};
     }
   ];
 
-  function loadFeed() {
+  var feedCache = [];
+
+  function mapIndicator(t) {
+    return {
+      id: t.id,
+      type: t.threat_type || t.type || 'Malicious Indicator',
+      severity: t.severity || 'medium',
+      iocType: t.indicator_type || t.iocType || 'IP',
+      ioc: t.indicator_value || t.ioc || t.value,
+      actor: t.actor || 'Unknown Actor',
+      cve: t.cve || 'N/A',
+      protocol: t.protocol || 'TCP',
+      origin: t.origin_country || t.origin || 'Unknown',
+      confidence: t.confidence || 85,
+      port: t.port || 443,
+      timestamp: t.created_at || t.timestamp || new Date().toISOString(),
+      status: t.status || 'Active',
+      description: t.description || ''
+    };
+  }
+
+  function getLocalFallback() {
     try {
       var raw = localStorage.getItem(FEED_KEY);
-      if (!raw) {
-        saveFeed(CURATED_BENCHMARK_FEED);
-        return CURATED_BENCHMARK_FEED.slice();
-      }
+      if (!raw) return CURATED_BENCHMARK_FEED.slice();
       return JSON.parse(raw);
     } catch {
       return CURATED_BENCHMARK_FEED.slice();
     }
   }
 
+  function loadFeed() {
+    return feedCache.length > 0 ? feedCache : getLocalFallback();
+  }
+
   function saveFeed(f) {
-    localStorage.setItem(FEED_KEY, JSON.stringify(f));
+    feedCache = f;
+    try { localStorage.setItem(FEED_KEY, JSON.stringify(f)); } catch (_) {}
     window.dispatchEvent(new CustomEvent('threatfeed:changed'));
+  }
+
+  async function loadFeedFromAPI() {
+    try {
+      var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+        ? window.NAY.auth.authFetch
+        : fetch;
+      var res = await fetchFn('/api/threats');
+      if (res.ok) {
+        var data = await res.json();
+        var rawList = data.threats || data.indicators || [];
+        if (Array.isArray(rawList) && rawList.length > 0) {
+          feedCache = rawList.map(mapIndicator);
+          saveFeed(feedCache);
+          applyFilters();
+        }
+      }
+    } catch (_) {
+      applyFilters();
+    }
   }
 
   /* ── State ── */
@@ -211,6 +254,10 @@ window.NAY = window.NAY || {};
   function initThreatFeed() {
     allEntries = loadFeed();
     applyFilters();
+    loadFeedFromAPI();
+
+    window.addEventListener('sse:threat_created', loadFeedFromAPI);
+    window.addEventListener('sse:threat_updated', loadFeedFromAPI);
 
     document.querySelectorAll('[data-tf-filter]').forEach(function (chip) {
       chip.onclick = function () {

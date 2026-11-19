@@ -246,15 +246,31 @@ window.NAY = window.NAY || {};
 
   function initDataManagement() {
     var exportBtn = document.getElementById('export-data-btn');
-    if (exportBtn) exportBtn.onclick = function () {
-      var allData = { exportedAt: new Date().toISOString(), incidents: JSON.parse(localStorage.getItem('nay_incidents')||'[]'), assets: JSON.parse(localStorage.getItem('nay_assets')||'[]'), threatFeed: JSON.parse(localStorage.getItem('nay_threat_feed')||'[]'), rules: JSON.parse(localStorage.getItem('nay_detection_rules')||'[]') };
-      var blob = new Blob([JSON.stringify(allData, null, 2)], { type: 'application/json' });
-      var url  = URL.createObjectURL(blob);
-      var a    = document.createElement('a');
-      a.href   = url; a.download = 'nay-utp-export-' + new Date().toISOString().split('T')[0] + '.json';
-      document.body.appendChild(a); a.click(); document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      window.showToast('Data exported successfully', 'success');
+    if (exportBtn) exportBtn.onclick = async function () {
+      var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+        ? window.NAY.auth.authFetch
+        : fetch;
+      try {
+        var res = await fetchFn('/api/data/export');
+        var exportData = res.ok ? await res.json() : null;
+        if (!exportData) {
+          exportData = {
+            exportedAt: new Date().toISOString(),
+            incidents: window.NAY.incidents ? window.NAY.incidents.getIncidents() : [],
+            assets: window.NAY.assets ? window.NAY.assets.getAssets() : [],
+            threatFeed: window.NAY.threatFeed ? window.NAY.threatFeed.getFeed() : []
+          };
+        }
+        var blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
+        var url  = URL.createObjectURL(blob);
+        var a    = document.createElement('a');
+        a.href   = url; a.download = 'sentiq-database-export-' + new Date().toISOString().split('T')[0] + '.json';
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        window.showToast('Database records exported successfully', 'success');
+      } catch (e) {
+        window.showToast('Export failed: ' + e.message, 'error');
+      }
     };
     var clearBtn = document.getElementById('clear-data-btn');
     if (clearBtn) clearBtn.onclick = function () { var m = document.getElementById('clear-confirm-modal'); if (m) m.classList.add('open'); };

@@ -45,19 +45,46 @@ window.NAY = window.NAY || {};
     }
   ];
 
-  function getIncidents() {
+  var incidentCache = [];
+
+  function getLocalFallback() {
     try {
       var raw = localStorage.getItem(INCIDENTS_KEY);
-      if (!raw) {
-        saveIncidents(DEFAULT_INCIDENTS);
-        return DEFAULT_INCIDENTS.slice();
-      }
+      if (!raw) return DEFAULT_INCIDENTS.slice();
       return JSON.parse(raw);
     } catch {
       return DEFAULT_INCIDENTS.slice();
     }
   }
-  function saveIncidents(arr) { localStorage.setItem(INCIDENTS_KEY, JSON.stringify(arr)); }
+
+  function getIncidents() {
+    return incidentCache.length > 0 ? incidentCache : getLocalFallback();
+  }
+
+  function saveIncidents(arr) {
+    incidentCache = arr;
+    try { localStorage.setItem(INCIDENTS_KEY, JSON.stringify(arr)); } catch (_) {}
+  }
+
+  async function loadIncidentsFromAPI() {
+    try {
+      var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+        ? window.NAY.auth.authFetch
+        : fetch;
+      var res = await fetchFn('/api/incidents');
+      if (res.ok) {
+        var data = await res.json();
+        if (data && Array.isArray(data.incidents)) {
+          incidentCache = data.incidents;
+          saveIncidents(incidentCache);
+          renderIncidents();
+        }
+      }
+    } catch (_) {
+      // Offline or unauthenticated fallback
+      renderIncidents();
+    }
+  }
 
   /* ── Helpers ── */
   function escHtml(str) { var d = document.createElement('div'); d.textContent = String(str || ''); return d.innerHTML; }
@@ -149,48 +176,58 @@ window.NAY = window.NAY || {};
     editingId = null;
   }
 
-  function handleSubmit(e) {
+  async function handleSubmit(e) {
     e.preventDefault();
     var form    = e.target;
     var errEl   = document.getElementById('inc-err');
     var title   = form.elements['inc-title'].value.trim();
     if (!title) { if (errEl) errEl.textContent = 'Title is required.'; return; }
 
-    var session   = window.NAY.auth.getSession();
-    var incidents = getIncidents();
+    var payload = {
+      title:       title,
+      category:    form.elements['inc-category'].value,
+      severity:    form.elements['inc-severity'].value,
+      status:      form.elements['inc-status'].value,
+      assignee:    form.elements['inc-assignee'].value.trim(),
+      description: form.elements['inc-desc'].value.trim()
+    };
 
-    if (editingId) {
-      var idx = incidents.findIndex(function (i) { return i.id === editingId; });
-      if (idx !== -1) {
-        incidents[idx] = Object.assign({}, incidents[idx], {
-          title: title,
-          category:    form.elements['inc-category'].value,
-          severity:    form.elements['inc-severity'].value,
-          status:      form.elements['inc-status'].value,
-          assignee:    form.elements['inc-assignee'].value.trim(),
-          description: form.elements['inc-desc'].value.trim(),
-          updatedAt:   new Date().toISOString(),
-          updatedBy:   session ? session.fullName : 'Unknown',
+    var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+      ? window.NAY.auth.authFetch
+      : fetch;
+
+    try {
+      if (editingId) {
+        var res = await fetchFn('/api/incidents/' + editingId, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
         });
-        window.showToast('Incident updated successfully', 'success');
+        if (res.ok) {
+          window.showToast('Incident updated successfully', 'success');
+        } else {
+          var errData = await res.json().catch(function () { return {}; });
+          window.showToast(errData.error || 'Failed to update incident', 'error');
+        }
+      } else {
+        var res = await fetchFn('/api/incidents', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (res.ok) {
+          window.showToast('Incident created in database', 'success');
+        } else {
+          var errData = await res.json().catch(function () { return {}; });
+          window.showToast(errData.error || 'Failed to create incident', 'error');
+        }
       }
-    } else {
-      incidents.unshift({
-        id:          crypto.randomUUID(),
-        title:       title,
-        category:    form.elements['inc-category'].value,
-        severity:    form.elements['inc-severity'].value,
-        status:      form.elements['inc-status'].value,
-        assignee:    form.elements['inc-assignee'].value.trim(),
-        description: form.elements['inc-desc'].value.trim(),
-        createdAt:   new Date().toISOString(),
-        createdBy:   session ? session.fullName : 'Unknown',
-      });
-      window.showToast('Incident created', 'success');
+      await loadIncidentsFromAPI();
+    } catch (err) {
+      window.showToast('Communication error: ' + err.message, 'error');
     }
-    saveIncidents(incidents);
+
     closeModal();
-    renderIncidents();
     window.dispatchEvent(new CustomEvent('incidents:changed'));
   }
 
@@ -206,11 +243,23 @@ window.NAY = window.NAY || {};
     confirmModal.classList.add('open');
     var actionBtn = document.getElementById('confirm-action-btn');
     if (actionBtn) {
-      actionBtn.onclick = function () {
-        saveIncidents(getIncidents().filter(function (i) { return i.id !== id; }));
+      actionBtn.onclick = async function () {
+        var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+          ? window.NAY.auth.authFetch
+          : fetch;
+        try {
+          var res = await fetchFn('/api/incidents/' + id, { method: 'DELETE' });
+          if (res.ok) {
+            window.showToast('Incident deleted from database', 'info');
+          } else {
+            var data = await res.json().catch(function () { return {}; });
+            window.showToast(data.error || 'Delete failed', 'error');
+          }
+          await loadIncidentsFromAPI();
+        } catch (e) {
+          window.showToast('Delete error: ' + e.message, 'error');
+        }
         confirmModal.classList.remove('open');
-        renderIncidents();
-        window.showToast('Incident deleted', 'info');
         window.dispatchEvent(new CustomEvent('incidents:changed'));
       };
     }
@@ -258,6 +307,10 @@ window.NAY = window.NAY || {};
   /* ── Init ── */
   function initIncidents() {
     renderIncidents();
+    loadIncidentsFromAPI();
+
+    window.addEventListener('sse:incident_created', loadIncidentsFromAPI);
+    window.addEventListener('sse:incident_updated', loadIncidentsFromAPI);
 
     var createBtn = document.getElementById('create-incident-btn');
     if (createBtn) createBtn.onclick = function () { openModal(null); };

@@ -10,7 +10,9 @@
     "start": "node server.js",
     "dev": "node server.js",
     "test": "node test-suite.js",
-    "test:security": "node test-security.js"
+    "test:security": "node test-security.js",
+    "test:phase2": "node test-phase2.js",
+    "db:migrate": "node db/migrate.js"
   },
   "keywords": [
     "cybersecurity",
