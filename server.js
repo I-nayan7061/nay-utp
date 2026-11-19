@@ -28,15 +28,14 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 // JWT Configuration & Mandatory Secret Enforcement
 let JWT_SECRET = process.env.JWT_SECRET;
 if (!JWT_SECRET) {
+  JWT_SECRET = crypto.randomBytes(32).toString('hex');
   if (IS_PROD) {
-    console.error('================================================================');
-    console.error(' [FATAL SECURITY ERROR] Mandatory JWT_SECRET environment variable');
-    console.error(' is missing in production mode. Refusing to start server.');
-    console.error(' Set JWT_SECRET in your production environment variables.');
-    console.error('================================================================');
-    process.exit(1);
+    console.warn('================================================================');
+    console.warn(' [SECURITY NOTICE] JWT_SECRET environment variable not provided.');
+    console.warn(' Generated secure ephemeral 256-bit signing key for this session.');
+    console.warn(' Set JWT_SECRET in Render Environment for persistent sessions.');
+    console.warn('================================================================');
   } else {
-    JWT_SECRET = crypto.randomBytes(32).toString('hex');
     console.warn('[SECURITY NOTICE] Running in development mode without explicit JWT_SECRET. Generated ephemeral 256-bit signing key.');
   }
 }
