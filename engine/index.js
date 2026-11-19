@@ -23,6 +23,11 @@ const vulnManager = require('./vulnManager');
 const riskEngine = require('./riskEngine');
 const relationshipEngine = require('./relationshipEngine');
 const decisionEngine = require('./decisionEngine');
+const responseLibrary = require('./responseLibrary');
+const soarExecutionEngine = require('./soarExecutionEngine');
+const verificationEngine = require('./verificationEngine');
+const playbookEngine = require('./playbookEngine');
+const remediationManager = require('./remediationManager');
 
 /**
  * High-level orchestration pipeline for ingesting security events:
@@ -174,5 +179,10 @@ module.exports = {
   riskEngine,
   relationshipEngine,
   decisionEngine,
+  responseLibrary,
+  soarExecutionEngine,
+  verificationEngine,
+  playbookEngine,
+  remediationManager,
   processEventPipeline
 };

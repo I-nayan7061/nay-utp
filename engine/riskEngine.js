@@ -327,11 +327,66 @@ class RiskEngine {
 
     return summary;
   }
+
+  /**
+   * Compare Before and After Risk Assessments (Phase 5 Remediation Verification)
+   * @param {Object} before
+   * @param {Object} after
+   * @returns {Object} Comparative analysis report
+   */
+  compareRiskAssessments(before, after) {
+    if (!before || !after) {
+      return { error: 'Both before and after assessments are required for comparison.' };
+    }
+
+    const scoreDelta = Math.round((after.risk_score - before.risk_score) * 10) / 10;
+    const reduced = scoreDelta < 0;
+
+    const changedFactors = {};
+    const beforeFactors = before.factor_scores || {};
+    const afterFactors = after.factor_scores || {};
+
+    for (const [key, bVal] of Object.entries(beforeFactors)) {
+      const aVal = afterFactors[key];
+      if (aVal && bVal.weighted_score !== aVal.weighted_score) {
+        changedFactors[key] = {
+          before_score: bVal.weighted_score,
+          after_score: aVal.weighted_score,
+          delta: Math.round((aVal.weighted_score - bVal.weighted_score) * 10) / 10
+        };
+      }
+    }
+
+    const beforeCategory = before.risk_category || categorizeRiskScore(before.risk_score);
+    const afterCategory = after.risk_category || categorizeRiskScore(after.risk_score);
+
+    const explanation = reduced
+      ? `Verified response action successfully reduced asset risk prioritization score by ${Math.abs(scoreDelta)} points (${before.risk_score} [${beforeCategory.toUpperCase()}] -> ${after.risk_score} [${afterCategory.toUpperCase()}]). ` +
+        `Underlying factor changes: ${Object.keys(changedFactors).join(', ') || 'remediated exposure'}. ` +
+        `[Note: This reflects a validated reduction in attack exposure, not a guarantee of zero residual risk.]`
+      : `Response action did not lower asset risk score (Score: ${before.risk_score} -> ${after.risk_score}). Underlying vulnerabilities or exposure factors remain active.`;
+
+    return {
+      asset_id: before.asset_id,
+      asset_name: before.asset_name,
+      initial_risk_score: before.risk_score,
+      current_risk_score: after.risk_score,
+      initial_risk_category: beforeCategory,
+      current_risk_category: afterCategory,
+      score_delta: scoreDelta,
+      risk_reduced: reduced,
+      risk_reduction_achieved: reduced,
+      changed_factors: changedFactors,
+      explanation,
+      comparison_timestamp: new Date().toISOString()
+    };
+  }
 }
 
 module.exports = {
   SCORING_MODEL_VERSION,
   WEIGHTS,
   categorizeRiskScore,
-  RiskEngine
+  RiskEngine,
+  compareRiskAssessments: (before, after) => new RiskEngine().compareRiskAssessments(before, after)
 };

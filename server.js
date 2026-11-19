@@ -73,17 +73,27 @@ const {
   threatEnrichmentService,
   relationshipService,
   decisionService,
-  mitreService
+  mitreService,
+  responseService,
+  playbookService,
+  remediationService,
+  watchlistService
 } = require('./db/services');
 
-// Operational Cybersecurity Engine (Phase 3)
+// Operational Cybersecurity Engine (Phase 3 & Phase 5)
 const {
   normalizer,
   detectionEngine,
   alertManager,
   correlationEngine,
   explainability,
-  processEventPipeline
+  processEventPipeline,
+  responseLibrary,
+  soarExecutionEngine,
+  verificationEngine,
+  playbookEngine,
+  remediationManager,
+  riskEngine
 } = require('./engine');
 
 // Initialize database instance and run idempotent schema migration
@@ -1911,6 +1921,284 @@ const server = http.createServer(async (req, res) => {
           revokedUsersCount: soarRules.revokedUsers ? soarRules.revokedUsers.length : 0,
           soarRules: soarRules
         });
+      }
+
+      /* ──────────────────────────────────────────────────────────
+         PHASE 5: CONTROLLED INCIDENT RESPONSE & SOAR AUTOMATION
+         ────────────────────────────────────────────────────────── */
+
+      /* ── Playbook Routes ── */
+      if (pathname === '/api/response/playbooks' && req.method === 'GET') {
+        const query = Object.fromEntries(parsedUrl.searchParams.entries());
+        const list = playbookService.list(query);
+        return sendJSON(res, 200, { playbooks: list });
+      }
+
+      const pbMatch = matchRoute('/api/response/playbooks/:id', pathname);
+      if (pbMatch && req.method === 'GET') {
+        const pb = playbookService.getById(pbMatch.id);
+        if (!pb) return sendJSON(res, 404, { error: `Playbook not found: ${pbMatch.id}` });
+        return sendJSON(res, 200, pb);
+      }
+
+      if (pathname === '/api/response/playbooks/run' && req.method === 'POST') {
+        if (authUser.role === 'viewer') {
+          return sendJSON(res, 403, { error: 'Access Denied: Viewers cannot trigger playbooks.' });
+        }
+        const body = await readBody(req);
+        if (!body.playbook_id) {
+          return sendJSON(res, 400, { error: 'playbook_id is required.' });
+        }
+        try {
+          const result = await playbookService.run(body.playbook_id, body, authUser);
+          return sendJSON(res, 200, result);
+        } catch (runErr) {
+          return sendJSON(res, 400, { error: runErr.message });
+        }
+      }
+
+      if (pathname === '/api/response/playbook-runs' && req.method === 'GET') {
+        const query = Object.fromEntries(parsedUrl.searchParams.entries());
+        const runs = playbookService.listRuns(query);
+        return sendJSON(res, 200, { runs });
+      }
+
+      const pbRunMatch = matchRoute('/api/response/playbook-runs/:id', pathname);
+      if (pbRunMatch && req.method === 'GET') {
+        const runs = playbookService.listRuns({ id: pbRunMatch.id });
+        if (!runs || runs.length === 0) return sendJSON(res, 404, { error: `Playbook run not found: ${pbRunMatch.id}` });
+        return sendJSON(res, 200, runs[0]);
+      }
+
+      /* ── Response Action Library & Approval Routes ── */
+      if (pathname === '/api/response/actions' && req.method === 'GET') {
+        const query = Object.fromEntries(parsedUrl.searchParams.entries());
+        const actions = responseService.listActions(query);
+        return sendJSON(res, 200, { actions });
+      }
+
+      if (pathname === '/api/response/actions' && req.method === 'POST') {
+        if (authUser.role === 'viewer') {
+          return sendJSON(res, 403, { error: 'Access Denied: Viewers cannot create response actions.' });
+        }
+        const body = await readBody(req);
+        try {
+          const action = responseService.createAction(body, authUser);
+          return sendJSON(res, 201, action);
+        } catch (actErr) {
+          return sendJSON(res, 400, { error: actErr.message });
+        }
+      }
+
+      const actApproveMatch = matchRoute('/api/response/actions/:id/approve', pathname);
+      if (actApproveMatch && req.method === 'POST') {
+        if (!['soc-manager', 'security-admin', 'ciso'].includes(authUser.role)) {
+          return sendJSON(res, 403, { error: 'Access Denied: Approval requires SOC Manager, Security Admin, or CISO role.' });
+        }
+        const body = await readBody(req);
+        try {
+          const approved = responseService.approveAction(actApproveMatch.id, authUser, body.comments || '');
+          return sendJSON(res, 200, approved);
+        } catch (appErr) {
+          const isDenied = appErr.message.includes('Approval denied') || appErr.message.includes('Separation of duties');
+          return sendJSON(res, isDenied ? 403 : 400, { error: appErr.message });
+        }
+      }
+
+      const actRejectMatch = matchRoute('/api/response/actions/:id/reject', pathname);
+      if (actRejectMatch && req.method === 'POST') {
+        if (!['soc-manager', 'security-admin', 'ciso'].includes(authUser.role)) {
+          return sendJSON(res, 403, { error: 'Access Denied: Rejection requires SOC Manager, Security Admin, or CISO role.' });
+        }
+        const body = await readBody(req);
+        if (!body.reason || !body.reason.trim()) {
+          return sendJSON(res, 400, { error: 'Rejection reason is mandatory.' });
+        }
+        try {
+          const rejected = responseService.rejectAction(actRejectMatch.id, authUser, body.reason.trim());
+          return sendJSON(res, 200, rejected);
+        } catch (rejErr) {
+          return sendJSON(res, 400, { error: rejErr.message });
+        }
+      }
+
+      const actExecMatch = matchRoute('/api/response/actions/:id/execute', pathname);
+      if (actExecMatch && req.method === 'POST') {
+        if (authUser.role === 'viewer') {
+          return sendJSON(res, 403, { error: 'Access Denied: Viewers cannot execute actions.' });
+        }
+        const body = await readBody(req);
+        try {
+          const result = await responseService.executeAction(actExecMatch.id, authUser, body);
+          return sendJSON(res, 200, result);
+        } catch (execErr) {
+          const isRoleErr = execErr.message.includes('privilege') || execErr.message.includes('Execution denied');
+          return sendJSON(res, isRoleErr ? 403 : 400, { error: execErr.message });
+        }
+      }
+
+      const actVerifMatch = matchRoute('/api/response/actions/:id/verify', pathname);
+      if (actVerifMatch && req.method === 'POST') {
+        if (authUser.role === 'viewer') {
+          return sendJSON(res, 403, { error: 'Access Denied: Viewers cannot trigger verification.' });
+        }
+        const body = await readBody(req);
+        try {
+          const result = await responseService.verifyAction(actVerifMatch.id, body);
+          return sendJSON(res, 200, result);
+        } catch (verErr) {
+          return sendJSON(res, 400, { error: verErr.message });
+        }
+      }
+
+      const actRollbackMatch = matchRoute('/api/response/actions/:id/rollback', pathname);
+      if (actRollbackMatch && req.method === 'POST') {
+        if (!['soc-manager', 'security-admin', 'ciso'].includes(authUser.role)) {
+          return sendJSON(res, 403, { error: 'Access Denied: Rollback requires SOC Manager, Security Admin, or CISO role.' });
+        }
+        try {
+          const result = await responseService.rollbackAction(actRollbackMatch.id, authUser);
+          return sendJSON(res, 200, { action: result, message: 'Action successfully rolled back.' });
+        } catch (rbErr) {
+          return sendJSON(res, 400, { error: rbErr.message });
+        }
+      }
+
+      const actMatch = matchRoute('/api/response/actions/:id', pathname);
+      if (actMatch && req.method === 'GET') {
+        const act = responseService.getAction(actMatch.id);
+        if (!act) return sendJSON(res, 404, { error: `Action not found: ${actMatch.id}` });
+        return sendJSON(res, 200, act);
+      }
+
+      if (pathname === '/api/response/approvals' && req.method === 'GET') {
+        const approvals = responseService.getPendingApprovals();
+        return sendJSON(res, 200, { approvals });
+      }
+
+      if (pathname === '/api/response/metrics' && req.method === 'GET') {
+        const metrics = responseService.getResponseMetrics();
+        return sendJSON(res, 200, metrics);
+      }
+
+      /* ── Remediation Management Routes ── */
+      if (pathname === '/api/response/remediations' && req.method === 'GET') {
+        const query = Object.fromEntries(parsedUrl.searchParams.entries());
+        const list = remediationService.list(query);
+        return sendJSON(res, 200, { remediations: list });
+      }
+
+      if (pathname === '/api/response/remediations' && req.method === 'POST') {
+        if (authUser.role === 'viewer') {
+          return sendJSON(res, 403, { error: 'Access Denied: Viewers cannot create remediation tasks.' });
+        }
+        const body = await readBody(req);
+        try {
+          const task = remediationService.create(body, authUser);
+          return sendJSON(res, 201, task);
+        } catch (remErr) {
+          return sendJSON(res, 400, { error: remErr.message });
+        }
+      }
+
+      if (pathname === '/api/response/remediations/overdue' && req.method === 'GET') {
+        const overdue = remediationService.getOverdue();
+        return sendJSON(res, 200, { overdue });
+      }
+
+      const remEvidenceMatch = matchRoute('/api/response/remediations/:id/evidence', pathname);
+      if (remEvidenceMatch && req.method === 'POST') {
+        if (authUser.role === 'viewer') {
+          return sendJSON(res, 403, { error: 'Access Denied: Viewers cannot attach evidence.' });
+        }
+        const body = await readBody(req);
+        try {
+          const updated = remediationService.attachEvidence(remEvidenceMatch.id, body, authUser);
+          return sendJSON(res, 200, updated);
+        } catch (evErr) {
+          return sendJSON(res, 400, { error: evErr.message });
+        }
+      }
+
+      const remVerifMatch = matchRoute('/api/response/remediations/:id/verify', pathname);
+      if (remVerifMatch && req.method === 'POST') {
+        if (!['soc-manager', 'security-admin', 'ciso'].includes(authUser.role)) {
+          return sendJSON(res, 403, { error: 'Access Denied: Remediation verification requires SOC Manager, Security Admin, or CISO role.' });
+        }
+        const body = await readBody(req);
+        try {
+          const result = remediationService.verify(remVerifMatch.id, authUser, body);
+          return sendJSON(res, 200, result);
+        } catch (verErr) {
+          return sendJSON(res, 400, { error: verErr.message });
+        }
+      }
+
+      const remMatch = matchRoute('/api/response/remediations/:id', pathname);
+      if (remMatch && req.method === 'GET') {
+        const task = remediationService.getById(remMatch.id);
+        if (!task) return sendJSON(res, 404, { error: `Remediation task not found: ${remMatch.id}` });
+        return sendJSON(res, 200, task);
+      }
+
+      if (remMatch && req.method === 'PATCH') {
+        if (authUser.role === 'viewer') {
+          return sendJSON(res, 403, { error: 'Access Denied: Viewers cannot modify remediations.' });
+        }
+        const body = await readBody(req);
+        try {
+          const updated = remediationService.update(remMatch.id, body, authUser);
+          return sendJSON(res, 200, updated);
+        } catch (upErr) {
+          return sendJSON(res, 400, { error: upErr.message });
+        }
+      }
+
+      /* ── Watchlist Routes ── */
+      if (pathname === '/api/response/watchlists' && req.method === 'GET') {
+        const itemType = parsedUrl.searchParams.get('type');
+        const items = watchlistService.list(itemType);
+        return sendJSON(res, 200, { watchlists: items });
+      }
+
+      if (pathname === '/api/response/watchlists' && req.method === 'POST') {
+        if (authUser.role === 'viewer') {
+          return sendJSON(res, 403, { error: 'Access Denied: Viewers cannot modify watchlists.' });
+        }
+        const body = await readBody(req);
+        if (!body.item_type || !body.item_value) {
+          return sendJSON(res, 400, { error: 'item_type and item_value are required.' });
+        }
+        try {
+          const item = watchlistService.add(body.item_type, body.item_value, body.reason, authUser);
+          return sendJSON(res, 201, item);
+        } catch (wlErr) {
+          return sendJSON(res, 400, { error: wlErr.message });
+        }
+      }
+
+      const wlMatch = matchRoute('/api/response/watchlists/:id', pathname);
+      if (wlMatch && req.method === 'DELETE') {
+        if (authUser.role === 'viewer') {
+          return sendJSON(res, 403, { error: 'Access Denied: Viewers cannot modify watchlists.' });
+        }
+        watchlistService.remove(wlMatch.id);
+        return sendJSON(res, 200, { message: 'Watchlist entry removed successfully.', id: wlMatch.id });
+      }
+
+      /* ── Risk Delta Comparison Route ── */
+      if (pathname === '/api/response/risk-comparison' && req.method === 'POST') {
+        const body = await readBody(req);
+        let { before, after, asset_id } = body;
+        if (asset_id && (!before || !after)) {
+          before = before || riskService.getLatestAssessment(asset_id);
+          after = after || riskService.assessAsset(asset_id);
+        }
+        if (!before || !after) {
+          return sendJSON(res, 400, { error: 'Before and after risk assessments or valid asset_id are required.' });
+        }
+        const diff = riskEngine.compareRiskAssessments(before, after);
+        return sendJSON(res, 200, diff);
       }
 
       /* ── POST /api/auth/profile (Protected - Role mutation prohibited) ── */

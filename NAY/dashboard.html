@@ -70,6 +70,12 @@
       <span class="nav-label">Asset Visibility</span>
     </button>
 
+    <button type="button" class="nav-item" data-module="soar" data-tooltip="Incident Response & SOAR" aria-label="Incident Response & SOAR">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+      <span class="nav-label">SOAR & Response</span>
+      <span class="nav-badge" id="soar-approvals-badge" style="display:none; background:#f59e0b; color:#000; font-weight:700;">0</span>
+    </button>
+
     <div class="nav-section-label">ACCOUNT</div>
 
     <button type="button" class="nav-item" data-module="settings" data-tooltip="Settings" aria-label="Settings">
@@ -534,6 +540,169 @@
       <div class="assets-grid" id="assets-grid"></div>
     </section>
 
+    <!-- ── MODULE: INCIDENT RESPONSE & SOAR AUTOMATION (PHASE 5) ── -->
+    <section class="module-section" id="module-soar" aria-label="Incident Response & SOAR">
+      <div class="section-hdr mb-5" style="display:flex; justify-content:space-between; align-items:flex-start;">
+        <div>
+          <h2 class="section-title">⚡ Incident Response & SOAR Automation</h2>
+          <p class="section-desc">Governed playbooks, multi-role authorization, independent verification & risk reduction.</p>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="window.NAY.soar.load()">🔄 Refresh</button>
+        </div>
+      </div>
+
+      <!-- SOAR Metrics Cards -->
+      <div class="kpi-grid mb-6" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:14px;">
+        <div class="kpi-card" style="background:#0f172a; border:1px solid #1e293b; padding:16px; border-radius:10px;">
+          <div class="kpi-label text-secondary" style="font-size:0.8rem;">TOTAL ACTIONS</div>
+          <div class="kpi-value font-mono" id="soar-metric-total" style="font-size:1.6rem; font-weight:700; color:#38bdf8;">-</div>
+          <div class="kpi-sub" style="font-size:0.75rem; color:#64748b;">Lifecycle tracked</div>
+        </div>
+        <div class="kpi-card" style="background:#1e1b12; border:1px solid #f59e0b; padding:16px; border-radius:10px;">
+          <div class="kpi-label text-secondary" style="font-size:0.8rem; color:#f59e0b;">PENDING APPROVALS</div>
+          <div class="kpi-value font-mono" id="soar-metric-pending" style="font-size:1.6rem; font-weight:700; color:#fbbf24;">-</div>
+          <div class="kpi-sub" style="font-size:0.75rem; color:#94a3b8;">Human-in-the-loop</div>
+        </div>
+        <div class="kpi-card" style="background:#0f172a; border:1px solid #1e293b; padding:16px; border-radius:10px;">
+          <div class="kpi-label text-secondary" style="font-size:0.8rem;">EXECUTED (SAFE)</div>
+          <div class="kpi-value font-mono" id="soar-metric-executed" style="font-size:1.6rem; font-weight:700; color:#a855f7;">-</div>
+          <div class="kpi-sub" style="font-size:0.75rem; color:#64748b;">Simulated / Lab</div>
+        </div>
+        <div class="kpi-card" style="background:#0f172a; border:1px solid #1e293b; padding:16px; border-radius:10px;">
+          <div class="kpi-label text-secondary" style="font-size:0.8rem;">INDEPENDENTLY VERIFIED</div>
+          <div class="kpi-value font-mono" id="soar-metric-verified" style="font-size:1.6rem; font-weight:700; color:#10b981;">-</div>
+          <div class="kpi-sub" style="font-size:0.75rem; color:#64748b;">State confirmed</div>
+        </div>
+        <div class="kpi-card" style="background:#0f172a; border:1px solid #1e293b; padding:16px; border-radius:10px;">
+          <div class="kpi-label text-secondary" style="font-size:0.8rem;">OVERDUE REMEDIATIONS</div>
+          <div class="kpi-value font-mono" id="soar-metric-overdue" style="font-size:1.6rem; font-weight:700; color:#ef4444;">-</div>
+          <div class="kpi-sub" style="font-size:0.75rem; color:#64748b;">SLA breach alert</div>
+        </div>
+      </div>
+
+      <!-- Navigation Tabs -->
+      <div style="display:flex; border-bottom:1px solid #1e293b; margin-bottom:20px; gap:24px;">
+        <button type="button" class="soar-nav-tab btn-link" data-tab="overview" onclick="window.NAY.soar.switchTab('overview')" style="padding:10px 0; color:#06b6d4; border-bottom:2px solid #06b6d4; font-weight:700; background:none; border-top:none; border-left:none; border-right:none; cursor:pointer;">Recent Actions</button>
+        <button type="button" class="soar-nav-tab btn-link" data-tab="playbooks" onclick="window.NAY.soar.switchTab('playbooks')" style="padding:10px 0; color:#94a3b8; background:none; border:none; cursor:pointer;">Active Playbooks</button>
+        <button type="button" class="soar-nav-tab btn-link" data-tab="approvals" onclick="window.NAY.soar.switchTab('approvals')" style="padding:10px 0; color:#94a3b8; background:none; border:none; cursor:pointer;">Authorization Queue</button>
+        <button type="button" class="soar-nav-tab btn-link" data-tab="actions" onclick="window.NAY.soar.switchTab('actions')" style="padding:10px 0; color:#94a3b8; background:none; border:none; cursor:pointer;">Action Registry</button>
+        <button type="button" class="soar-nav-tab btn-link" data-tab="remediations" onclick="window.NAY.soar.switchTab('remediations')" style="padding:10px 0; color:#94a3b8; background:none; border:none; cursor:pointer;">Remediation Tasks</button>
+        <button type="button" class="soar-nav-tab btn-link" data-tab="risk" onclick="window.NAY.soar.switchTab('risk')" style="padding:10px 0; color:#94a3b8; background:none; border:none; cursor:pointer;">Risk Delta Analysis</button>
+      </div>
+
+      <!-- Tab 1: Overview -->
+      <div class="soar-tab-pane" id="soar-pane-overview">
+        <div class="chart-card">
+          <div class="section-hdr mb-3"><div class="section-title">🕒 Recent Response Actions & Execution State</div></div>
+          <div class="table-responsive">
+            <table class="data-table" style="width:100%;">
+              <thead>
+                <tr>
+                  <th>Action ID</th>
+                  <th>Action Type</th>
+                  <th>Target</th>
+                  <th>Status</th>
+                  <th>Created At</th>
+                  <th>Execution Details</th>
+                </tr>
+              </thead>
+              <tbody id="soar-recent-actions-table">
+                <tr><td colspan="6" class="text-secondary text-center py-4">Loading actions...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 2: Playbooks -->
+      <div class="soar-tab-pane" id="soar-pane-playbooks" style="display:none;">
+        <div class="mb-4 text-secondary" style="font-size:0.9rem;">
+          Deterministic IR playbooks enforce structured step sequences and human-in-the-loop authorization on all high-impact actions.
+        </div>
+        <div id="soar-playbooks-grid" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap:16px;">
+          <div class="text-secondary py-4">Loading playbooks...</div>
+        </div>
+      </div>
+
+      <!-- Tab 3: Approvals -->
+      <div class="soar-tab-pane" id="soar-pane-approvals" style="display:none;">
+        <div class="mb-4" style="background:#1e1b12; border:1px solid #f59e0b; padding:12px 16px; border-radius:8px; font-size:0.88rem; color:#fcd34d;">
+          ⚠️ <strong>Separation of Duties Policy:</strong> Requesters cannot approve their own high-impact actions. Secondary review by SOC Manager or CISO is strictly required. Rejection requires a mandatory reason.
+        </div>
+        <div id="soar-approvals-list">
+          <div class="text-secondary py-4">Loading authorization queue...</div>
+        </div>
+      </div>
+
+      <!-- Tab 4: Actions Registry -->
+      <div class="soar-tab-pane" id="soar-pane-actions" style="display:none;">
+        <div class="chart-card">
+          <div class="section-hdr mb-3"><div class="section-title">🛡️ Full Response Actions Registry & Verification</div></div>
+          <div class="table-responsive">
+            <table class="data-table" style="width:100%;">
+              <thead>
+                <tr>
+                  <th>Action ID</th>
+                  <th>Type & Mode</th>
+                  <th>Target</th>
+                  <th>State</th>
+                  <th>Verification</th>
+                  <th>Result / Rationale</th>
+                  <th>Operations</th>
+                </tr>
+              </thead>
+              <tbody id="soar-all-actions-table">
+                <tr><td colspan="7" class="text-secondary text-center py-4">Loading actions...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 5: Remediation Tasks -->
+      <div class="soar-tab-pane" id="soar-pane-remediations" style="display:none;">
+        <div class="chart-card">
+          <div class="section-hdr mb-3"><div class="section-title">🔧 Remediation Lifecycle & SLA Tracker</div></div>
+          <div class="table-responsive">
+            <table class="data-table" style="width:100%;">
+              <thead>
+                <tr>
+                  <th>Task Title</th>
+                  <th>Priority</th>
+                  <th>Status</th>
+                  <th>Assigned To</th>
+                  <th>Due Date</th>
+                  <th>Evidence</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="soar-remediations-table">
+                <tr><td colspan="7" class="text-secondary text-center py-4">Loading remediations...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tab 6: Risk Comparison -->
+      <div class="soar-tab-pane" id="soar-pane-risk" style="display:none;">
+        <div class="chart-card">
+          <div class="section-hdr mb-3"><div class="section-title">📉 Before-and-After Risk Posture Comparison</div></div>
+          <p class="text-secondary font-sm mb-4">
+            Evaluates the measurable risk reduction achieved across asset criticality, CVSS severity, EPSS, threat intel, and incident exposure.
+          </p>
+          <div style="display:flex; gap:12px; max-width:600px; margin-bottom:16px;">
+            <select class="form-input form-select" id="soar-risk-asset-select" style="flex:1;">
+              <option value="">Select Infrastructure Asset...</option>
+            </select>
+            <button type="button" class="btn btn-primary" onclick="window.NAY.soar.runRiskComparison()">Calculate Risk Delta</button>
+          </div>
+          <div id="soar-risk-result-box"></div>
+        </div>
+      </div>
+    </section>
+
     <!-- ── MODULE: SETTINGS ── -->
     <section class="module-section" id="module-settings" aria-label="Settings">
       <div class="settings-container">
@@ -888,6 +1057,7 @@
 <script src="assets/js/threat-feed.js"></script>
 <script src="assets/js/detection.js"></script>
 <script src="assets/js/assets-module.js"></script>
+<script src="assets/js/soar-module.js"></script>
 <script src="assets/js/correlation.js"></script>
 <script src="assets/js/settings.js"></script>
 <!-- 4. Dashboard shell — MUST be last (triggers first module:activate) -->

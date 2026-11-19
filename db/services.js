@@ -16,6 +16,11 @@ const { VulnerabilityManager } = require('../engine/vulnManager');
 const { RiskEngine } = require('../engine/riskEngine');
 const { RelationshipEngine } = require('../engine/relationshipEngine');
 const { DecisionEngine } = require('../engine/decisionEngine');
+const { ResponseLibrary } = require('../engine/responseLibrary');
+const { SoarExecutionEngine } = require('../engine/soarExecutionEngine');
+const { VerificationEngine } = require('../engine/verificationEngine');
+const { PlaybookEngine } = require('../engine/playbookEngine');
+const { RemediationManager } = require('../engine/remediationManager');
 
 // ── Dashboard Service ──
 const dashboardService = {
@@ -1035,6 +1040,202 @@ const exportService = {
   }
 };
 
+// ── Phase 5: Controlled Incident Response, Playbooks & Remediation ──
+const responseService = {
+  createAction(params, user) {
+    const db = getDatabase();
+    const lib = new ResponseLibrary(db);
+    return lib.createAction(params, user);
+  },
+
+  getAction(id) {
+    const db = getDatabase();
+    const lib = new ResponseLibrary(db);
+    return lib.getAction(id);
+  },
+
+  listActions(filters = {}) {
+    const db = getDatabase();
+    const lib = new ResponseLibrary(db);
+    return lib.listActions(filters);
+  },
+
+  approveAction(id, user, comments = '') {
+    const db = getDatabase();
+    const lib = new ResponseLibrary(db);
+    return lib.approveAction(id, user, comments);
+  },
+
+  rejectAction(id, user, reason) {
+    const db = getDatabase();
+    const lib = new ResponseLibrary(db);
+    return lib.rejectAction(id, user, reason);
+  },
+
+  async executeAction(id, user, options = {}) {
+    const db = getDatabase();
+    const exec = new SoarExecutionEngine(db);
+    return exec.executeAction(id, user, options);
+  },
+
+  async verifyAction(id, options = {}) {
+    const db = getDatabase();
+    const verif = new VerificationEngine(db);
+    return verif.verifyAction(id, options);
+  },
+
+  async rollbackAction(id, user) {
+    const db = getDatabase();
+    const exec = new SoarExecutionEngine(db);
+    return exec.rollbackAction(id, user);
+  },
+
+  getPendingApprovals() {
+    const db = getDatabase();
+    return db.prepare(`
+      SELECT ra.*, aa.required_role, aa.expires_at AS approval_deadline
+      FROM response_actions ra
+      LEFT JOIN action_approvals aa ON ra.id = aa.action_id
+      WHERE ra.status = 'PENDING_APPROVAL'
+      ORDER BY ra.created_at DESC
+    `).all();
+  },
+
+  getResponseMetrics() {
+    const db = getDatabase();
+    const totalActions = db.prepare('SELECT COUNT(*) AS c FROM response_actions').get().c;
+    const pendingApprovals = db.prepare("SELECT COUNT(*) AS c FROM response_actions WHERE status = 'PENDING_APPROVAL'").get().c;
+    const approvedActions = db.prepare("SELECT COUNT(*) AS c FROM response_actions WHERE status = 'APPROVED'").get().c;
+    const executedActions = db.prepare("SELECT COUNT(*) AS c FROM response_actions WHERE status IN ('EXECUTED', 'VERIFIED')").get().c;
+    const failedActions = db.prepare("SELECT COUNT(*) AS c FROM response_actions WHERE status = 'FAILED'").get().c;
+    const verifiedActions = db.prepare("SELECT COUNT(*) AS c FROM response_actions WHERE verification_status = 'VERIFIED'").get().c;
+    const unverifiedActions = db.prepare("SELECT COUNT(*) AS c FROM response_actions WHERE verification_status = 'UNVERIFIED'").get().c;
+    const activePlaybooks = db.prepare('SELECT COUNT(*) AS c FROM playbooks WHERE is_active = 1').get().c;
+    const playbookRuns = db.prepare('SELECT COUNT(*) AS c FROM playbook_runs').get().c;
+
+    const remMgr = new RemediationManager(db);
+    const overdueTasks = remMgr.getOverdueTasks().length;
+    const totalRemediations = db.prepare('SELECT COUNT(*) AS c FROM remediation_tasks').get().c;
+    const completedRemediations = db.prepare("SELECT COUNT(*) AS c FROM remediation_tasks WHERE status IN ('VERIFIED', 'CLOSED')").get().c;
+
+    return {
+      totalActions,
+      pendingApprovals,
+      approvedActions,
+      executedActions,
+      failedActions,
+      verifiedActions,
+      unverifiedActions,
+      activePlaybooks,
+      playbookRuns,
+      overdueTasks,
+      totalRemediations,
+      completedRemediations,
+      timestamp: new Date().toISOString()
+    };
+  }
+};
+
+const playbookService = {
+  list(filters = {}) {
+    const db = getDatabase();
+    const engine = new PlaybookEngine(db);
+    return engine.listPlaybooks(filters);
+  },
+
+  getById(id) {
+    const db = getDatabase();
+    const engine = new PlaybookEngine(db);
+    return engine.getPlaybook(id);
+  },
+
+  async run(id, context, user) {
+    const db = getDatabase();
+    const engine = new PlaybookEngine(db);
+    return engine.runPlaybook(id, context, user);
+  },
+
+  listRuns(filters = {}) {
+    const db = getDatabase();
+    const engine = new PlaybookEngine(db);
+    return engine.listPlaybookRuns(filters);
+  }
+};
+
+const remediationService = {
+  create(data, user) {
+    const db = getDatabase();
+    const mgr = new RemediationManager(db);
+    return mgr.createTask(data, user);
+  },
+
+  getById(id) {
+    const db = getDatabase();
+    const mgr = new RemediationManager(db);
+    return mgr.getTask(id);
+  },
+
+  list(filters = {}) {
+    const db = getDatabase();
+    const mgr = new RemediationManager(db);
+    return mgr.listTasks(filters);
+  },
+
+  update(id, data, user) {
+    const db = getDatabase();
+    const mgr = new RemediationManager(db);
+    return mgr.updateTask(id, data, user);
+  },
+
+  attachEvidence(id, evidence, user) {
+    const db = getDatabase();
+    const mgr = new RemediationManager(db);
+    return mgr.attachEvidence(id, evidence, user);
+  },
+
+  verify(id, user, options = {}) {
+    const db = getDatabase();
+    const mgr = new RemediationManager(db);
+    return mgr.verifyTask(id, user, options);
+  },
+
+  getOverdue() {
+    const db = getDatabase();
+    const mgr = new RemediationManager(db);
+    return mgr.getOverdueTasks();
+  }
+};
+
+const watchlistService = {
+  list(itemType = null) {
+    const db = getDatabase();
+    let query = 'SELECT * FROM security_watchlists';
+    const params = [];
+    if (itemType) {
+      query += ' WHERE item_type = ?';
+      params.push(itemType.toLowerCase());
+    }
+    query += ' ORDER BY created_at DESC';
+    return db.prepare(query).all(...params);
+  },
+
+  add(itemType, itemValue, reason, user) {
+    const db = getDatabase();
+    const id = `wl-${crypto.randomUUID()}`;
+    db.prepare(`
+      INSERT INTO security_watchlists (id, item_type, item_value, reason, added_by, created_at)
+      VALUES (?, ?, ?, ?, ?, datetime('now'))
+      ON CONFLICT(item_type, item_value) DO UPDATE SET reason = excluded.reason
+    `).run(id, itemType.toLowerCase(), itemValue.trim(), reason || 'Added via Analyst Console', user.email);
+    return db.prepare('SELECT * FROM security_watchlists WHERE id = ?').get(id);
+  },
+
+  remove(id) {
+    const db = getDatabase();
+    return db.prepare('DELETE FROM security_watchlists WHERE id = ? OR item_value = ?').run(id, id);
+  }
+};
+
 module.exports = {
   dashboardService,
   threatService,
@@ -1053,5 +1254,9 @@ module.exports = {
   threatEnrichmentService,
   relationshipService,
   decisionService,
-  mitreService
+  mitreService,
+  responseService,
+  playbookService,
+  remediationService,
+  watchlistService
 };

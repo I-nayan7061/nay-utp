@@ -14,6 +14,7 @@
     "test:phase2": "node test-phase2.js",
     "test:phase3": "node test-phase3.js",
     "test:phase4": "node test-phase4.js",
+    "test:phase5": "node test-phase5.js",
     "db:migrate": "node db/migrate.js"
   },
   "keywords": [

@@ -410,6 +410,97 @@ CREATE TABLE IF NOT EXISTS threat_relationships (
 );
 
 -- =====================================================================
+-- Phase 5: Controlled Incident Response, SOAR Automation & Remediation
+-- =====================================================================
+
+-- 17. Security Playbooks (Versioned IR Playbook Workflows)
+CREATE TABLE IF NOT EXISTS playbooks (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL,
+  version TEXT NOT NULL DEFAULT '1.0.0',
+  trigger_conditions_json TEXT NOT NULL,
+  severity_min TEXT NOT NULL DEFAULT 'medium',
+  confidence_min INTEGER NOT NULL DEFAULT 80,
+  required_inputs_json TEXT,
+  workflow_steps_json TEXT NOT NULL,
+  recommended_actions_json TEXT NOT NULL,
+  approval_requirements_json TEXT NOT NULL,
+  execution_conditions_json TEXT,
+  verification_conditions_json TEXT,
+  failure_handling_json TEXT,
+  rollback_instructions_json TEXT,
+  is_active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Playbook Execution Runs
+CREATE TABLE IF NOT EXISTS playbook_runs (
+  id TEXT PRIMARY KEY,
+  playbook_id TEXT NOT NULL REFERENCES playbooks(id) ON DELETE CASCADE,
+  incident_id TEXT REFERENCES incidents(id) ON DELETE CASCADE,
+  alert_id TEXT REFERENCES detection_alerts(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'RUNNING', -- RUNNING, WAITING_APPROVAL, COMPLETED, FAILED, CANCELLED
+  current_step_index INTEGER NOT NULL DEFAULT 0,
+  steps_state_json TEXT NOT NULL,
+  initiated_by TEXT NOT NULL,
+  execution_mode TEXT NOT NULL DEFAULT 'simulation', -- simulation, authorized_lab
+  start_time TEXT NOT NULL DEFAULT (datetime('now')),
+  end_time TEXT,
+  summary TEXT
+);
+
+-- 18. Action Approvals (Dual-Control & Separation of Duties)
+CREATE TABLE IF NOT EXISTS action_approvals (
+  id TEXT PRIMARY KEY,
+  action_id TEXT NOT NULL REFERENCES response_actions(id) ON DELETE CASCADE,
+  requester_id TEXT NOT NULL REFERENCES users(id),
+  approver_id TEXT REFERENCES users(id),
+  required_role TEXT NOT NULL, -- soc-manager, security-admin, ciso
+  status TEXT NOT NULL DEFAULT 'PENDING', -- PENDING, APPROVED, REJECTED, EXPIRED
+  rejection_reason TEXT,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  decided_at TEXT
+);
+
+-- 19. Remediation Management & Verification Tracking
+CREATE TABLE IF NOT EXISTS remediation_tasks (
+  id TEXT PRIMARY KEY,
+  incident_id TEXT REFERENCES incidents(id) ON DELETE CASCADE,
+  alert_id TEXT REFERENCES detection_alerts(id) ON DELETE SET NULL,
+  vulnerability_id TEXT REFERENCES vulnerabilities(id) ON DELETE SET NULL,
+  asset_id TEXT REFERENCES assets(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL,
+  recommended_action TEXT NOT NULL,
+  assigned_to TEXT,
+  assigned_by TEXT,
+  priority TEXT NOT NULL DEFAULT 'medium', -- low, medium, high, critical
+  status TEXT NOT NULL DEFAULT 'OPEN', -- OPEN, ASSIGNED, IN_PROGRESS, PENDING_VERIFICATION, VERIFIED, REOPENED, CLOSED
+  due_date TEXT,
+  completed_at TEXT,
+  evidence_json TEXT,
+  verification_result TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 20. Security Watchlists
+CREATE TABLE IF NOT EXISTS security_watchlists (
+  id TEXT PRIMARY KEY,
+  item_type TEXT NOT NULL, -- ip, domain, hash, user
+  item_value TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  added_by TEXT NOT NULL,
+  source_action_id TEXT REFERENCES response_actions(id) ON DELETE SET NULL,
+  expires_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(item_type, item_value)
+);
+
+-- =====================================================================
 -- Performance & Query Optimization Indexes
 -- =====================================================================
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);

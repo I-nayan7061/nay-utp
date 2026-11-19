@@ -104,6 +104,7 @@ window.NAY = window.NAY || {};
     incidents:      'Incident Management',
     assets:         'Asset Visibility',
     correlation:    'Correlation Engine',
+    soar:           'Incident Response & SOAR',
     settings:       'Settings',
   };
 

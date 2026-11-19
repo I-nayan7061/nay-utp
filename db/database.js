@@ -53,6 +53,9 @@ function getDatabase(dbFilePath = DB_PATH) {
   // Ensure Phase 4 schema, tables & baseline intelligence
   ensurePhase4Schema(db);
 
+  // Ensure Phase 5 SOAR Playbooks, Approvals & Remediation
+  ensurePhase5Schema(db);
+
   // Seed baseline roles & permissions
   seedRolesAndPermissions(db);
 
@@ -379,6 +382,339 @@ function ensureBaselineAssetVulns(db) {
       if (hasAsset('asset-dc-01')) insAV.run('av-3', 'asset-dc-01', 'vuln-3', 'patching', 443, 'Citrix SSO Gateway', 'Security team validating hotfix in staging.');
       if (hasAsset('asset-ws-04')) insAV.run('av-4', 'asset-ws-04', 'vuln-4', 'remediated', null, 'Local App', 'WinRAR 6.24 pushed via Microsoft Endpoint Manager.');
       if (hasAsset('asset-web-01')) insAV.run('av-5', 'asset-web-01', 'vuln-5', 'unpatched', 22, 'OpenSSH Server', 'Audit required to verify liblzma build version.');
+    }
+  } catch (_) {}
+}
+
+function ensurePhase5Schema(db) {
+  function getColumns(table) {
+    try {
+      return db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
+    } catch (_) {
+      return [];
+    }
+  }
+
+  // 1. response_actions columns
+  const raCols = getColumns('response_actions');
+  if (raCols.length > 0) {
+    if (!raCols.includes('target_type')) db.exec("ALTER TABLE response_actions ADD COLUMN target_type TEXT DEFAULT 'ip';");
+    if (!raCols.includes('alert_id')) db.exec("ALTER TABLE response_actions ADD COLUMN alert_id TEXT;");
+    if (!raCols.includes('playbook_run_id')) db.exec("ALTER TABLE response_actions ADD COLUMN playbook_run_id TEXT;");
+    if (!raCols.includes('execution_mode')) db.exec("ALTER TABLE response_actions ADD COLUMN execution_mode TEXT DEFAULT 'simulation';");
+    if (!raCols.includes('requester_id')) db.exec("ALTER TABLE response_actions ADD COLUMN requester_id TEXT;");
+    if (!raCols.includes('requester_email')) db.exec("ALTER TABLE response_actions ADD COLUMN requester_email TEXT;");
+    if (!raCols.includes('rejection_reason')) db.exec("ALTER TABLE response_actions ADD COLUMN rejection_reason TEXT;");
+    if (!raCols.includes('approval_expires_at')) db.exec("ALTER TABLE response_actions ADD COLUMN approval_expires_at TEXT;");
+    if (!raCols.includes('executed_at')) db.exec("ALTER TABLE response_actions ADD COLUMN executed_at TEXT;");
+    if (!raCols.includes('verification_status')) db.exec("ALTER TABLE response_actions ADD COLUMN verification_status TEXT DEFAULT 'UNVERIFIED';");
+    if (!raCols.includes('verification_evidence_json')) db.exec("ALTER TABLE response_actions ADD COLUMN verification_evidence_json TEXT;");
+    if (!raCols.includes('rollback_status')) db.exec("ALTER TABLE response_actions ADD COLUMN rollback_status TEXT DEFAULT 'NONE';");
+    if (!raCols.includes('rollback_action_id')) db.exec("ALTER TABLE response_actions ADD COLUMN rollback_action_id TEXT;");
+    if (!raCols.includes('is_simulated')) db.exec("ALTER TABLE response_actions ADD COLUMN is_simulated INTEGER DEFAULT 1;");
+  }
+
+  // 2. Phase 5 Tables
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS playbooks (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      description TEXT NOT NULL,
+      version TEXT NOT NULL DEFAULT '1.0.0',
+      trigger_conditions_json TEXT NOT NULL,
+      severity_min TEXT NOT NULL DEFAULT 'medium',
+      confidence_min INTEGER NOT NULL DEFAULT 80,
+      required_inputs_json TEXT,
+      workflow_steps_json TEXT NOT NULL,
+      recommended_actions_json TEXT NOT NULL,
+      approval_requirements_json TEXT NOT NULL,
+      execution_conditions_json TEXT,
+      verification_conditions_json TEXT,
+      failure_handling_json TEXT,
+      rollback_instructions_json TEXT,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS playbook_runs (
+      id TEXT PRIMARY KEY,
+      playbook_id TEXT NOT NULL REFERENCES playbooks(id) ON DELETE CASCADE,
+      incident_id TEXT REFERENCES incidents(id) ON DELETE CASCADE,
+      alert_id TEXT REFERENCES detection_alerts(id) ON DELETE SET NULL,
+      status TEXT NOT NULL DEFAULT 'RUNNING',
+      current_step_index INTEGER NOT NULL DEFAULT 0,
+      steps_state_json TEXT NOT NULL,
+      initiated_by TEXT NOT NULL,
+      execution_mode TEXT NOT NULL DEFAULT 'simulation',
+      start_time TEXT NOT NULL DEFAULT (datetime('now')),
+      end_time TEXT,
+      summary TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS action_approvals (
+      id TEXT PRIMARY KEY,
+      action_id TEXT NOT NULL REFERENCES response_actions(id) ON DELETE CASCADE,
+      requester_id TEXT NOT NULL REFERENCES users(id),
+      approver_id TEXT REFERENCES users(id),
+      required_role TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      rejection_reason TEXT,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      decided_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS remediation_tasks (
+      id TEXT PRIMARY KEY,
+      incident_id TEXT REFERENCES incidents(id) ON DELETE CASCADE,
+      alert_id TEXT REFERENCES detection_alerts(id) ON DELETE SET NULL,
+      vulnerability_id TEXT REFERENCES vulnerabilities(id) ON DELETE SET NULL,
+      asset_id TEXT REFERENCES assets(id) ON DELETE SET NULL,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL,
+      recommended_action TEXT NOT NULL,
+      assigned_to TEXT,
+      assigned_by TEXT,
+      priority TEXT NOT NULL DEFAULT 'medium',
+      status TEXT NOT NULL DEFAULT 'OPEN',
+      due_date TEXT,
+      completed_at TEXT,
+      evidence_json TEXT,
+      verification_result TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS security_watchlists (
+      id TEXT PRIMARY KEY,
+      item_type TEXT NOT NULL,
+      item_value TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      added_by TEXT NOT NULL,
+      source_action_id TEXT REFERENCES response_actions(id) ON DELETE SET NULL,
+      expires_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(item_type, item_value)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_playbook_runs_pb ON playbook_runs(playbook_id);
+    CREATE INDEX IF NOT EXISTS idx_playbook_runs_inc ON playbook_runs(incident_id);
+    CREATE INDEX IF NOT EXISTS idx_action_approvals_act ON action_approvals(action_id);
+    CREATE INDEX IF NOT EXISTS idx_action_approvals_status ON action_approvals(status);
+    CREATE INDEX IF NOT EXISTS idx_remediation_inc ON remediation_tasks(incident_id);
+    CREATE INDEX IF NOT EXISTS idx_remediation_status ON remediation_tasks(status);
+    CREATE INDEX IF NOT EXISTS idx_watchlist_type_val ON security_watchlists(item_type, item_value);
+  `);
+
+  // 3. Seed the 5 sample playbooks
+  seedSamplePlaybooks(db);
+}
+
+function seedSamplePlaybooks(db) {
+  try {
+    const count = db.prepare('SELECT COUNT(*) AS count FROM playbooks').get().count;
+    if (count > 0) return;
+
+    const insPb = db.prepare(`
+      INSERT INTO playbooks (
+        id, name, description, version, trigger_conditions_json, severity_min, confidence_min,
+        required_inputs_json, workflow_steps_json, recommended_actions_json,
+        approval_requirements_json, execution_conditions_json, verification_conditions_json,
+        failure_handling_json, rollback_instructions_json, is_active, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, datetime('now'), datetime('now'))
+    `);
+
+    const playbooks = [
+      {
+        id: 'pb-brute-force',
+        name: 'Brute Force Attack Containment Playbook',
+        description: 'Automated response workflow for repeated authentication failures and password spraying attacks.',
+        version: '1.2.0',
+        trigger_conditions_json: JSON.stringify({
+          rule_categories: ['Authentication'],
+          rule_ids: ['rule-1', 'CR-001'],
+          min_failure_count: 4,
+          mitre_techniques: ['T1110.001']
+        }),
+        severity_min: 'high',
+        confidence_min: 80,
+        required_inputs_json: JSON.stringify(['source_ip', 'username']),
+        workflow_steps_json: JSON.stringify([
+          { step_order: 1, step_name: 'retrieve_alert', description: 'Retrieve triggering authentication failure alert and telemetry batch.' },
+          { step_order: 2, step_name: 'identify_entities', description: 'Extract targeted username and external source IP.' },
+          { step_order: 3, step_name: 'review_history', description: 'Evaluate authentication history and rate anomaly.' },
+          { step_order: 4, step_name: 'assess_criticality', description: 'Evaluate target asset and user privilege level.' },
+          { step_order: 5, step_name: 'recommend_containment', description: 'Propose temporary account session revocation and IP perimeter block.' },
+          { step_order: 6, step_name: 'require_approval', description: 'Require SOC Manager or Security Admin authorization before containment.' },
+          { step_order: 7, step_name: 'execute_containment', description: 'Execute block_ip and revoke_sessions in safe simulation or authorized lab connector.' },
+          { step_order: 8, step_name: 'verify_response', description: 'Independently verify firewall rule state and session table revocation.' },
+          { step_order: 9, step_name: 'update_timeline', description: 'Append complete audit record and verification proof to incident timeline.' }
+        ]),
+        recommended_actions_json: JSON.stringify(['block_ip', 'revoke_sessions', 'add_ip_watchlist']),
+        approval_requirements_json: JSON.stringify({
+          requires_approval: true,
+          permitted_roles: ['soc-manager', 'security-admin', 'ciso'],
+          auto_approve_simulated: false
+        }),
+        execution_conditions_json: JSON.stringify({ target_must_be_ip_or_user: true }),
+        verification_conditions_json: JSON.stringify({ verify_firewall_state: true, verify_session_revocation: true }),
+        failure_handling_json: JSON.stringify({ on_failure: 'notify_admin', retry_count: 1 }),
+        rollback_instructions_json: JSON.stringify({ rollback_action: 'unblock_ip', requires_approval: true })
+      },
+      {
+        id: 'pb-suspicious-ip',
+        name: 'Suspicious IP Activity & Threat Intel Response Playbook',
+        description: 'Triage and perimeter containment workflow for high-confidence malicious and suspicious IP indicators.',
+        version: '1.1.0',
+        trigger_conditions_json: JSON.stringify({
+          ioc_types: ['IP', 'IPv6'],
+          classifications: ['known_malicious', 'suspicious'],
+          event_types: ['C2_BEACON', 'DATA_EXFILTRATION', 'PORT_SCAN']
+        }),
+        severity_min: 'high',
+        confidence_min: 85,
+        required_inputs_json: JSON.stringify(['source_ip']),
+        workflow_steps_json: JSON.stringify([
+          { step_order: 1, step_name: 'retrieve_ti_context', description: 'Query SENTIQ Threat Intelligence for reputation, actor, and CVE links.' },
+          { step_order: 2, step_name: 'identify_assets', description: 'Identify all internal destination infrastructure hosts contacted.' },
+          { step_order: 3, step_name: 'review_telemetry', description: 'Inspect payload bytes and network session timestamps.' },
+          { step_order: 4, step_name: 'assess_impact', description: 'Compute asset exposure risk and business operational impact.' },
+          { step_order: 5, step_name: 'recommend_containment', description: 'Propose perimeter firewall block and watchlist entry.' },
+          { step_order: 6, step_name: 'require_approval', description: 'Submit containment request to SOC approval queue.' },
+          { step_order: 7, step_name: 'execute_containment', description: 'Execute block_ip through firewall connector or simulation.' },
+          { step_order: 8, step_name: 'verify_response', description: 'Verify edge firewall access control list confirmation.' },
+          { step_order: 9, step_name: 'update_timeline', description: 'Record verified containment outcome in incident chronology.' }
+        ]),
+        recommended_actions_json: JSON.stringify(['block_ip', 'add_ip_watchlist', 'notify_admin']),
+        approval_requirements_json: JSON.stringify({
+          requires_approval: true,
+          permitted_roles: ['soc-manager', 'security-admin', 'ciso']
+        }),
+        execution_conditions_json: JSON.stringify({ validate_ipv4_or_ipv6: true }),
+        verification_conditions_json: JSON.stringify({ verify_edge_firewall_rule: true }),
+        failure_handling_json: JSON.stringify({ on_failure: 'escalate_incident' }),
+        rollback_instructions_json: JSON.stringify({ rollback_action: 'unblock_ip' })
+      },
+      {
+        id: 'pb-malware-indicator',
+        name: 'Malware Indicator Detection & Host Quarantine Playbook',
+        description: 'Rapid containment and file quarantine playbook for confirmed malware hashes and ransomware indicators.',
+        version: '1.3.0',
+        trigger_conditions_json: JSON.stringify({
+          ioc_types: ['SHA256', 'MD5', 'Hash'],
+          threat_types: ['Ransomware Executable', 'Trojan Dropper Host', 'Malware Distribution']
+        }),
+        severity_min: 'critical',
+        confidence_min: 90,
+        required_inputs_json: JSON.stringify(['file_hash', 'target_host']),
+        workflow_steps_json: JSON.stringify([
+          { step_order: 1, step_name: 'retrieve_indicator', description: 'Pull cryptographic signature, threat actor attribution, and malware family.' },
+          { step_order: 2, step_name: 'identify_asset', description: 'Determine endpoint workstation or server host hosting the file.' },
+          { step_order: 3, step_name: 'review_severity', description: 'Verify critical severity and check if endpoint is critical infrastructure.' },
+          { step_order: 4, step_name: 'recommend_isolation', description: 'Propose host network isolation and file quarantine.' },
+          { step_order: 5, step_name: 'require_approval', description: 'High-impact isolation requires CISO or Security Admin authorization.' },
+          { step_order: 6, step_name: 'execute_isolation', description: 'Trigger isolate_endpoint and quarantine_file via endpoint agent or simulation.' },
+          { step_order: 7, step_name: 'verify_response', description: 'Confirm endpoint VLAN isolation and quarantine repository confirmation.' },
+          { step_order: 8, step_name: 'record_remediation', description: 'Create verified remediation tracking task for forensic image preservation.' }
+        ]),
+        recommended_actions_json: JSON.stringify(['isolate_endpoint', 'quarantine_file', 'create_investigation_task']),
+        approval_requirements_json: JSON.stringify({
+          requires_approval: true,
+          permitted_roles: ['security-admin', 'ciso'],
+          high_impact: true
+        }),
+        execution_conditions_json: JSON.stringify({ endpoint_online: true }),
+        verification_conditions_json: JSON.stringify({ verify_vlan_quarantine: true, verify_file_isolated: true }),
+        failure_handling_json: JSON.stringify({ on_failure: 'escalate_incident', notify: 'ciso' }),
+        rollback_instructions_json: JSON.stringify({ rollback_action: 'rejoin_network', requires_approval: true })
+      },
+      {
+        id: 'pb-compromised-account',
+        name: 'Compromised Account Triage & Credential Revocation Playbook',
+        description: 'Account security and session termination workflow for compromised credentials and impossible travel anomalies.',
+        version: '1.0.0',
+        trigger_conditions_json: JSON.stringify({
+          event_types: ['CREDENTIAL_STUFFING', 'SUSPICIOUS_LOGIN'],
+          mitre_techniques: ['T1078']
+        }),
+        severity_min: 'high',
+        confidence_min: 85,
+        required_inputs_json: JSON.stringify(['username']),
+        workflow_steps_json: JSON.stringify([
+          { step_order: 1, step_name: 'identify_account', description: 'Extract user identity, role, and organization affiliation.' },
+          { step_order: 2, step_name: 'retrieve_activity', description: 'Query active logon sessions, token timestamps, and IP origins.' },
+          { step_order: 3, step_name: 'review_assets', description: 'Enumerate all internal assets accessed during active session window.' },
+          { step_order: 4, step_name: 'assess_account_risk', description: 'Determine privilege tier (Admin vs Standard Analyst).' },
+          { step_order: 5, step_name: 'recommend_protection', description: 'Propose immediate session revocation and account disablement.' },
+          { step_order: 6, step_name: 'require_approval', description: 'Require SOC Manager or Security Admin dual authorization.' },
+          { step_order: 7, step_name: 'execute_protection', description: 'Execute revoke_sessions and disable_account through identity connector.' },
+          { step_order: 8, step_name: 'verify_response', description: 'Independently inspect active session store and token revocation list.' },
+          { step_order: 9, step_name: 'update_timeline', description: 'Append credential lockdown proof to incident record.' }
+        ]),
+        recommended_actions_json: JSON.stringify(['revoke_sessions', 'disable_account', 'request_evidence']),
+        approval_requirements_json: JSON.stringify({
+          requires_approval: true,
+          permitted_roles: ['soc-manager', 'security-admin', 'ciso']
+        }),
+        execution_conditions_json: JSON.stringify({ valid_user_identity: true }),
+        verification_conditions_json: JSON.stringify({ verify_session_store_cleared: true }),
+        failure_handling_json: JSON.stringify({ on_failure: 'notify_admin' }),
+        rollback_instructions_json: JSON.stringify({ rollback_action: 'enable_account' })
+      },
+      {
+        id: 'pb-multi-asset',
+        name: 'Multi-Asset Lateral Movement & Incident Containment Playbook',
+        description: 'Coordinated multi-asset incident response workflow for advanced multi-stage attack chains.',
+        version: '1.5.0',
+        trigger_conditions_json: JSON.stringify({
+          min_affected_assets: 2,
+          incident_categories: ['Lateral Movement', 'Data Exfiltration', 'Command and Control']
+        }),
+        severity_min: 'critical',
+        confidence_min: 90,
+        required_inputs_json: JSON.stringify(['affected_asset_ids', 'incident_id']),
+        workflow_steps_json: JSON.stringify([
+          { step_order: 1, step_name: 'identify_assets', description: 'Enumerate all compromised, target, and intermediate hosts.' },
+          { step_order: 2, step_name: 'build_relationship_map', description: 'Generate attack-path graph linking IOCs, alerts, and assets.' },
+          { step_order: 3, step_name: 'rank_assets', description: 'Rank affected assets by criticality and exposure risk.' },
+          { step_order: 4, step_name: 'recommend_prioritized_sequence', description: 'Generate prioritized containment and isolation sequence.' },
+          { step_order: 5, step_name: 'require_approvals', description: 'Require executive CISO approval for multi-host isolation.' },
+          { step_order: 6, step_name: 'execute_responses', description: 'Execute sequenced containment across firewall and endpoints.' },
+          { step_order: 7, step_name: 'verify_each_action', description: 'Independently verify state transitions across each targeted system.' },
+          { step_order: 8, step_name: 'update_incident', description: 'Recalculate composite multi-asset risk score and update incident status.' }
+        ]),
+        recommended_actions_json: JSON.stringify(['block_ip', 'isolate_endpoint', 'escalate_incident', 'mark_remediation_completed']),
+        approval_requirements_json: JSON.stringify({
+          requires_approval: true,
+          permitted_roles: ['ciso', 'security-admin'],
+          high_impact: true
+        }),
+        execution_conditions_json: JSON.stringify({ multiple_assets_linked: true }),
+        verification_conditions_json: JSON.stringify({ verify_all_actions_independently: true }),
+        failure_handling_json: JSON.stringify({ on_failure: 'halt_and_notify_ciso' }),
+        rollback_instructions_json: JSON.stringify({ rollback_action: 'coordinated_rejoin' })
+      }
+    ];
+
+    for (const p of playbooks) {
+      insPb.run(
+        p.id,
+        p.name,
+        p.description,
+        p.version,
+        p.trigger_conditions_json,
+        p.severity_min,
+        p.confidence_min,
+        p.required_inputs_json,
+        p.workflow_steps_json,
+        p.recommended_actions_json,
+        p.approval_requirements_json,
+        p.execution_conditions_json,
+        p.verification_conditions_json,
+        p.failure_handling_json,
+        p.rollback_instructions_json
+      );
     }
   } catch (_) {}
 }
