@@ -7,6 +7,8 @@
 
 const crypto = require('crypto');
 const { getDatabase } = require('./database');
+const alertManager = require('../engine/alertManager');
+const correlationEngine = require('../engine/correlationEngine');
 
 // ── Dashboard Service ──
 const dashboardService = {
@@ -597,15 +599,28 @@ const ruleService = {
     const now = new Date().toISOString();
 
     db.prepare(`
-      INSERT INTO detection_rules (id, name, condition, severity, mitre_technique, status, created_by, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO detection_rules (
+        id, name, description, category, severity, event_source, condition,
+        threshold, time_window_sec, group_by, status,
+        mitre_technique, mitre_technique_id, mitre_technique_name, mitre_tactic,
+        created_by, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       data.name,
-      data.condition,
+      data.description || null,
+      data.category || 'Threat Detection',
       data.severity || 'medium',
-      data.mitre_technique || data.mitreTechnique || null,
+      data.event_source || 'all',
+      typeof data.condition === 'object' ? JSON.stringify(data.condition) : (data.condition || '{}'),
+      data.threshold !== undefined ? parseInt(data.threshold, 10) : 1,
+      data.time_window_sec !== undefined ? parseInt(data.time_window_sec, 10) : 60,
+      data.group_by || null,
       data.status || 'active',
+      data.mitre_technique || data.mitreTechnique || null,
+      data.mitre_technique_id || null,
+      data.mitre_technique_name || null,
+      data.mitre_tactic || null,
       userId,
       now,
       now
@@ -622,14 +637,26 @@ const ruleService = {
     const now = new Date().toISOString();
     db.prepare(`
       UPDATE detection_rules SET
-        name = ?, condition = ?, severity = ?, mitre_technique = ?, status = ?, updated_at = ?
+        name = ?, description = ?, category = ?, severity = ?, event_source = ?,
+        condition = ?, threshold = ?, time_window_sec = ?, group_by = ?, status = ?,
+        mitre_technique = ?, mitre_technique_id = ?, mitre_technique_name = ?, mitre_tactic = ?,
+        updated_at = ?
       WHERE id = ?
     `).run(
       data.name || existing.name,
-      data.condition || existing.condition,
+      data.description !== undefined ? data.description : existing.description,
+      data.category || existing.category,
       data.severity || existing.severity,
-      data.mitre_technique !== undefined ? data.mitre_technique : existing.mitre_technique,
+      data.event_source || existing.event_source,
+      data.condition !== undefined ? (typeof data.condition === 'object' ? JSON.stringify(data.condition) : data.condition) : existing.condition,
+      data.threshold !== undefined ? parseInt(data.threshold, 10) : existing.threshold,
+      data.time_window_sec !== undefined ? parseInt(data.time_window_sec, 10) : existing.time_window_sec,
+      data.group_by !== undefined ? data.group_by : existing.group_by,
       data.status || existing.status,
+      data.mitre_technique !== undefined ? data.mitre_technique : existing.mitre_technique,
+      data.mitre_technique_id !== undefined ? data.mitre_technique_id : existing.mitre_technique_id,
+      data.mitre_technique_name !== undefined ? data.mitre_technique_name : existing.mitre_technique_name,
+      data.mitre_tactic !== undefined ? data.mitre_tactic : existing.mitre_tactic,
       now,
       id
     );
@@ -655,6 +682,101 @@ const ruleService = {
       ORDER BY da.created_at DESC
       LIMIT 100
     `).all();
+  }
+};
+
+// ── Alert Service ──
+const alertService = {
+  listAlerts(filters = {}) {
+    const db = getDatabase();
+    return alertManager.listAlerts(db, filters);
+  },
+
+  getAlert(id) {
+    const db = getDatabase();
+    return alertManager.getAlert(id, db);
+  },
+
+  updateStatus(id, newStatus, userEmail) {
+    const db = getDatabase();
+    return alertManager.updateAlertStatus(id, newStatus, userEmail, db);
+  }
+};
+
+// ── Security Event Service ──
+const eventService = {
+  listEvents(filters = {}) {
+    const db = getDatabase();
+    const whereClauses = [];
+    const params = [];
+
+    if (filters.event_type) {
+      whereClauses.push('event_type = ?');
+      params.push(filters.event_type.toUpperCase());
+    }
+    if (filters.source) {
+      whereClauses.push('source = ?');
+      params.push(filters.source.toLowerCase());
+    }
+    if (filters.severity) {
+      whereClauses.push('severity = ?');
+      params.push(filters.severity.toLowerCase());
+    }
+    if (filters.source_ip) {
+      whereClauses.push('source_ip = ?');
+      params.push(filters.source_ip);
+    }
+    if (filters.asset_id) {
+      whereClauses.push('asset_id = ?');
+      params.push(filters.asset_id);
+    }
+    if (filters.q) {
+      whereClauses.push('(event_description LIKE ? OR source_ip LIKE ? OR username LIKE ? OR hostname LIKE ?)');
+      const q = `%${filters.q}%`;
+      params.push(q, q, q, q);
+    }
+
+    const whereSQL = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+    const totalRow = db.prepare(`SELECT COUNT(*) as count FROM security_events ${whereSQL}`).get(...params);
+    const total = totalRow ? totalRow.count : 0;
+
+    const limit = Math.min(Math.max(parseInt(filters.limit || '50', 10), 1), 200);
+    const offset = Math.max(parseInt(filters.offset || '0', 10), 0);
+
+    const events = db.prepare(`
+      SELECT * FROM security_events
+      ${whereSQL}
+      ORDER BY created_at DESC
+      LIMIT ? OFFSET ?
+    `).all(...params, limit, offset);
+
+    return { total, events };
+  },
+
+  getEvent(id) {
+    const db = getDatabase();
+    return db.prepare('SELECT * FROM security_events WHERE id = ?').get(id) || null;
+  }
+};
+
+// ── Correlation Service ──
+const correlationService = {
+  listGroups(filters = {}) {
+    const db = getDatabase();
+    return correlationEngine.listCorrelationGroups(db, filters);
+  },
+
+  getGroup(id) {
+    const db = getDatabase();
+    const group = db.prepare('SELECT * FROM correlation_groups WHERE id = ?').get(id);
+    if (!group) return null;
+    return {
+      ...group,
+      shared_indicators: group.shared_indicators ? JSON.parse(group.shared_indicators) : [],
+      affected_assets: group.affected_assets ? JSON.parse(group.affected_assets) : [],
+      related_event_ids: group.related_event_ids ? JSON.parse(group.related_event_ids) : [],
+      related_alert_ids: group.related_alert_ids ? JSON.parse(group.related_alert_ids) : []
+    };
   }
 };
 
@@ -763,6 +885,9 @@ module.exports = {
   incidentService,
   assetService,
   ruleService,
+  alertService,
+  eventService,
+  correlationService,
   notificationService,
   soarService,
   exportService

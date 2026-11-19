@@ -371,6 +371,14 @@
           </div>
           <div class="scroll-y-240" id="rules-list"></div>
         </div>
+
+        <div class="chart-card" style="grid-column: 1 / -1; margin-top: 1rem;">
+          <div class="section-hdr" style="display:flex; justify-content:space-between; align-items:center;">
+            <div class="section-title">🚨 Active Detection Alerts &amp; Deterministic Findings</div>
+            <button class="btn btn-outline btn-sm" id="refresh-alerts-btn" onclick="window.NAY.detection.loadAlerts()">🔄 Refresh Alerts</button>
+          </div>
+          <div class="scroll-y-240" id="detection-alerts-list" style="max-height: 320px; overflow-y:auto; padding-top: 0.5rem;"></div>
+        </div>
       </div>
     </section>
 

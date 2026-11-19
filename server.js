@@ -61,10 +61,23 @@ const {
   incidentService,
   assetService,
   ruleService,
+  alertService,
+  eventService,
+  correlationService,
   notificationService,
   soarService,
   exportService
 } = require('./db/services');
+
+// Operational Cybersecurity Engine (Phase 3)
+const {
+  normalizer,
+  detectionEngine,
+  alertManager,
+  correlationEngine,
+  explainability,
+  processEventPipeline
+} = require('./engine');
 
 // Initialize database instance and run idempotent schema migration
 const db = getDatabase();
@@ -1009,65 +1022,42 @@ const server = http.createServer(async (req, res) => {
           if (!ev || typeof ev !== 'object') {
             return sendJSON(res, 400, { error: `Invalid event at index ${i}: Object expected.` });
           }
-          if (!ev.eventType || typeof ev.eventType !== 'string' || ev.eventType.trim().length === 0 || ev.eventType.length > 64) {
+          const evType = ev.eventType || ev.event_type;
+          if (!evType || typeof evType !== 'string' || evType.trim().length === 0 || evType.length > 64) {
             return sendJSON(res, 400, { error: `Invalid event at index ${i}: Valid eventType string (<=64 chars) required.` });
           }
-          if (!ev.sourceIp && !ev.destIp && !ev.targetHost && !ev.domain) {
+          if (!ev.sourceIp && !ev.source_ip && !ev.destIp && !ev.dest_ip && !ev.targetHost && !ev.hostname && !ev.domain && !ev.username) {
             return sendJSON(res, 400, { error: `Invalid event at index ${i}: At least one identifier (sourceIp, destIp, targetHost, or domain) required.` });
           }
         }
 
-        const ingested = [];
-        const triggeredIncidents = [];
-
-        for (const raw of rawEvents) {
-          const enriched = enrichTelemetryWithTI(raw);
-          telemetryEvents.unshift(enriched);
-          if (telemetryEvents.length > 1000) telemetryEvents.pop();
-          ingested.push(enriched);
-
-          // Broadcast raw enriched event to live SSE stream
-          broadcastEvent('telemetry', enriched);
-
-          // Evaluate stateful correlation
-          const incidentAlert = evaluateCorrelation(enriched);
-          if (incidentAlert) triggeredIncidents.push(incidentAlert);
+        // Process through Phase 3 Cybersecurity Detection & Correlation Engine
+        const pipelineResult = processEventPipeline(rawEvents, db, broadcastEvent);
+        if (!pipelineResult.success) {
+          return sendJSON(res, pipelineResult.status || 400, { error: pipelineResult.error });
         }
 
+        // Keep in-memory cache synchronized for legacy endpoints
+        for (const ev of pipelineResult.events) {
+          telemetryEvents.unshift(ev);
+        }
+        if (telemetryEvents.length > 1000) telemetryEvents = telemetryEvents.slice(0, 1000);
         saveJSON(TELEMETRY_FILE, telemetryEvents.slice(0, 300));
 
-        try {
-          const insertStmt = db.prepare(`
-            INSERT OR REPLACE INTO security_events (
-              id, event_type, source_ip, dest_ip, dest_port, target_host,
-              username, command_line, domain, severity, soar_status, raw_payload, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `);
-          for (const ev of ingested) {
-            insertStmt.run(
-              ev.id,
-              ev.eventType || 'UNKNOWN',
-              ev.sourceIp || null,
-              ev.destIp || null,
-              ev.destPort ? parseInt(ev.destPort, 10) : null,
-              ev.targetHost || null,
-              ev.username || null,
-              ev.commandLine || null,
-              ev.domain || null,
-              ev.severity || 'low',
-              ev.soarStatus || null,
-              JSON.stringify(ev),
-              ev.timestamp || new Date().toISOString()
-            );
-          }
-        } catch (_) {}
-        logSecurityEvent('TELEMETRY_INGESTED', 'info', { count: ingested.length, entity: authEntity }, req);
+        logSecurityEvent('TELEMETRY_INGESTED', 'info', {
+          count: pipelineResult.count,
+          alertsCount: pipelineResult.alertsCount,
+          incidentsCount: pipelineResult.incidentsCount,
+          entity: authEntity
+        }, req);
 
         return sendJSON(res, 202, {
           status: 'ingested',
-          count: ingested.length,
-          correlatedIncidentsCount: triggeredIncidents.length,
-          triggeredIncidents: triggeredIncidents
+          count: pipelineResult.count,
+          alertsCount: pipelineResult.alertsCount,
+          alerts: pipelineResult.alerts,
+          correlatedIncidentsCount: pipelineResult.incidentsCount,
+          triggeredIncidents: pipelineResult.triggeredIncidents
         });
       }
 
@@ -1156,53 +1146,29 @@ const server = http.createServer(async (req, res) => {
           }
         }
 
-        const results = [];
-        const triggered = [];
-        for (const ev of simulatedEvents) {
-          const enriched = enrichTelemetryWithTI(ev);
-          telemetryEvents.unshift(enriched);
-          broadcastEvent('telemetry', enriched);
-          const inc = evaluateCorrelation(enriched);
-          if (inc) triggered.push(inc);
-          results.push(enriched);
-        }
+        // Run simulated events through the Phase 3 Cybersecurity Detection Engine
+        const pipelineResult = processEventPipeline(simulatedEvents, db, broadcastEvent);
 
+        for (const ev of pipelineResult.events) {
+          telemetryEvents.unshift(ev);
+        }
+        if (telemetryEvents.length > 1000) telemetryEvents = telemetryEvents.slice(0, 1000);
         saveJSON(TELEMETRY_FILE, telemetryEvents.slice(0, 300));
 
-        logSecurityEvent('ATTACK_SIMULATION_TRIGGERED', 'info', { scenario, actor: authUser.email, eventsCount: results.length }, req, authUser);
-
-        try {
-          const insertStmt = db.prepare(`
-            INSERT OR REPLACE INTO security_events (
-              id, event_type, source_ip, dest_ip, dest_port, target_host,
-              username, command_line, domain, severity, soar_status, raw_payload, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          `);
-          for (const ev of results) {
-            insertStmt.run(
-              ev.id,
-              ev.eventType || 'UNKNOWN',
-              ev.sourceIp || null,
-              ev.destIp || null,
-              ev.destPort ? parseInt(ev.destPort, 10) : null,
-              ev.targetHost || null,
-              ev.username || null,
-              ev.commandLine || null,
-              ev.domain || null,
-              ev.severity || 'low',
-              ev.soarStatus || null,
-              JSON.stringify(ev),
-              ev.timestamp || new Date().toISOString()
-            );
-          }
-        } catch (_) {}
+        logSecurityEvent('ATTACK_SIMULATION_TRIGGERED', 'info', {
+          scenario,
+          actor: authUser.email,
+          eventsCount: pipelineResult.count,
+          alertsCount: pipelineResult.alertsCount
+        }, req, authUser);
 
         return sendJSON(res, 200, {
           message: `Simulated attack scenario [${scenario}] executed successfully.`,
-          eventsGenerated: results.length,
-          incidentsCorrelated: triggered.length,
-          events: results,
-          incidents: triggered
+          eventsGenerated: pipelineResult.count,
+          incidentsCorrelated: pipelineResult.incidentsCount,
+          events: pipelineResult.events,
+          alerts: pipelineResult.alerts,
+          incidents: pipelineResult.triggeredIncidents
         });
       }
 
@@ -1336,8 +1302,77 @@ const server = http.createServer(async (req, res) => {
         return sendJSON(res, 200, { message: 'Detection rule deleted.' });
       }
 
+      /* ── Dry-Run Test Detection Rule Condition ── */
+      if (pathname === '/api/detection/rules/test' && req.method === 'POST') {
+        const body = await readBody(req);
+        if (!body.condition) {
+          return sendJSON(res, 400, { error: 'Detection rule condition is required.' });
+        }
+        const testEvent = body.testEvent || body.event || {};
+        const testResult = detectionEngine.testRuleCondition(body.condition, testEvent);
+        return sendJSON(res, 200, testResult);
+      }
+
+      /* ── Detection Alerts Endpoints ── */
       if (pathname === '/api/detection/alerts' && req.method === 'GET') {
-        return sendJSON(res, 200, { alerts: ruleService.listAlerts() });
+        const filters = {
+          status: parsedUrl.searchParams.get('status'),
+          severity: parsedUrl.searchParams.get('severity'),
+          rule_id: parsedUrl.searchParams.get('rule_id'),
+          limit: parsedUrl.searchParams.get('limit'),
+          offset: parsedUrl.searchParams.get('offset')
+        };
+        const result = alertService.listAlerts(filters);
+        return sendJSON(res, 200, {
+          total: result.total,
+          alerts: result.alerts
+        });
+      }
+
+      const alertStatusMatch = matchRoute('/api/detection/alerts/:id/status', pathname);
+      if (alertStatusMatch && (req.method === 'PUT' || req.method === 'POST')) {
+        const body = await readBody(req);
+        if (!body.status) {
+          return sendJSON(res, 400, { error: 'Destination status is required.' });
+        }
+        try {
+          const updated = alertService.updateStatus(alertStatusMatch.id, body.status, authUser.email);
+          if (!updated) return sendJSON(res, 404, { error: 'Alert not found.' });
+          logSecurityEvent('ALERT_STATUS_UPDATED', 'info', { alertId: updated.id, status: updated.status }, req, authUser);
+          return sendJSON(res, 200, { message: 'Alert status updated.', alert: updated });
+        } catch (statusErr) {
+          return sendJSON(res, 400, { error: statusErr.message });
+        }
+      }
+
+      const alertMatch = matchRoute('/api/detection/alerts/:id', pathname);
+      if (alertMatch && req.method === 'GET') {
+        const alert = alertService.getAlert(alertMatch.id);
+        if (!alert) return sendJSON(res, 404, { error: 'Alert not found.' });
+        return sendJSON(res, 200, { alert });
+      }
+
+      /* ── Security Events Monitor Endpoints ── */
+      if (pathname === '/api/events' && req.method === 'GET') {
+        const filters = {
+          event_type: parsedUrl.searchParams.get('event_type') || parsedUrl.searchParams.get('type'),
+          source: parsedUrl.searchParams.get('source'),
+          severity: parsedUrl.searchParams.get('severity'),
+          source_ip: parsedUrl.searchParams.get('source_ip') || parsedUrl.searchParams.get('ip'),
+          asset_id: parsedUrl.searchParams.get('asset_id'),
+          q: parsedUrl.searchParams.get('q') || parsedUrl.searchParams.get('search'),
+          limit: parsedUrl.searchParams.get('limit'),
+          offset: parsedUrl.searchParams.get('offset')
+        };
+        const result = eventService.listEvents(filters);
+        return sendJSON(res, 200, result);
+      }
+
+      const eventMatch = matchRoute('/api/events/:id', pathname);
+      if (eventMatch && req.method === 'GET') {
+        const ev = eventService.getEvent(eventMatch.id);
+        if (!ev) return sendJSON(res, 404, { error: 'Security event not found.' });
+        return sendJSON(res, 200, { event: ev });
       }
 
       /* ── Incident Management Endpoints ── */
@@ -1466,21 +1501,21 @@ const server = http.createServer(async (req, res) => {
 
       /* ── Correlation Endpoints ── */
       if (pathname === '/api/correlation/groups' && req.method === 'GET') {
-        const groups = db.prepare('SELECT * FROM correlation_groups ORDER BY created_at DESC').all();
-        return sendJSON(res, 200, { groups });
+        const filters = {
+          status: parsedUrl.searchParams.get('status'),
+          severity: parsedUrl.searchParams.get('severity'),
+          limit: parsedUrl.searchParams.get('limit'),
+          offset: parsedUrl.searchParams.get('offset')
+        };
+        const result = correlationService.listGroups(filters);
+        return sendJSON(res, 200, { total: result.total, groups: result.groups });
       }
 
       const corrMatch = matchRoute('/api/correlation/groups/:id', pathname);
       if (corrMatch && req.method === 'GET') {
-        const group = db.prepare('SELECT * FROM correlation_groups WHERE id = ?').get(corrMatch.id);
+        const group = correlationService.getGroup(corrMatch.id);
         if (!group) return sendJSON(res, 404, { error: 'Correlation group not found.' });
-        const events = db.prepare(`
-          SELECT se.*
-          FROM correlation_events ce
-          JOIN security_events se ON ce.event_id = se.id
-          WHERE ce.correlation_group_id = ?
-        `).all(corrMatch.id);
-        return sendJSON(res, 200, { group: { ...group, events } });
+        return sendJSON(res, 200, { group });
       }
 
       /* ── Notification Endpoints ── */

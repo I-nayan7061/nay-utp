@@ -47,6 +47,9 @@ function getDatabase(dbFilePath = DB_PATH) {
     db.exec(schemaSql);
   }
 
+  // Ensure Phase 3 columns & schema migrations
+  ensurePhase3Schema(db);
+
   // Seed baseline roles & permissions
   seedRolesAndPermissions(db);
 
@@ -55,6 +58,93 @@ function getDatabase(dbFilePath = DB_PATH) {
   }
 
   return db;
+}
+
+function ensurePhase3Schema(db) {
+  function getColumns(table) {
+    try {
+      return db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
+    } catch (_) {
+      return [];
+    }
+  }
+
+  // 1. security_events
+  const secCols = getColumns('security_events');
+  if (secCols.length > 0) {
+    if (!secCols.includes('timestamp')) db.exec("ALTER TABLE security_events ADD COLUMN timestamp TEXT;");
+    if (!secCols.includes('source')) db.exec("ALTER TABLE security_events ADD COLUMN source TEXT DEFAULT 'simulated';");
+    if (!secCols.includes('category')) db.exec("ALTER TABLE security_events ADD COLUMN category TEXT DEFAULT 'General';");
+    if (!secCols.includes('source_port')) db.exec("ALTER TABLE security_events ADD COLUMN source_port INTEGER;");
+    if (!secCols.includes('dest_port')) db.exec("ALTER TABLE security_events ADD COLUMN dest_port INTEGER;");
+    if (!secCols.includes('protocol')) db.exec("ALTER TABLE security_events ADD COLUMN protocol TEXT;");
+    if (!secCols.includes('hostname')) db.exec("ALTER TABLE security_events ADD COLUMN hostname TEXT;");
+    if (!secCols.includes('target_host')) db.exec("ALTER TABLE security_events ADD COLUMN target_host TEXT;");
+    if (!secCols.includes('command_line')) db.exec("ALTER TABLE security_events ADD COLUMN command_line TEXT;");
+    if (!secCols.includes('domain')) db.exec("ALTER TABLE security_events ADD COLUMN domain TEXT;");
+    if (!secCols.includes('asset_id')) db.exec("ALTER TABLE security_events ADD COLUMN asset_id TEXT;");
+    if (!secCols.includes('event_description')) db.exec("ALTER TABLE security_events ADD COLUMN event_description TEXT;");
+    if (!secCols.includes('normalized_payload')) db.exec("ALTER TABLE security_events ADD COLUMN normalized_payload TEXT;");
+    if (!secCols.includes('tags')) db.exec("ALTER TABLE security_events ADD COLUMN tags TEXT;");
+    if (!secCols.includes('dedup_hash')) db.exec("ALTER TABLE security_events ADD COLUMN dedup_hash TEXT;");
+  }
+
+  // 2. detection_rules
+  const ruleCols = getColumns('detection_rules');
+  if (ruleCols.length > 0) {
+    if (!ruleCols.includes('description')) db.exec("ALTER TABLE detection_rules ADD COLUMN description TEXT;");
+    if (!ruleCols.includes('category')) db.exec("ALTER TABLE detection_rules ADD COLUMN category TEXT DEFAULT 'Threat Detection';");
+    if (!ruleCols.includes('event_source')) db.exec("ALTER TABLE detection_rules ADD COLUMN event_source TEXT DEFAULT 'all';");
+    if (!ruleCols.includes('threshold')) db.exec("ALTER TABLE detection_rules ADD COLUMN threshold INTEGER DEFAULT 1;");
+    if (!ruleCols.includes('time_window_sec')) db.exec("ALTER TABLE detection_rules ADD COLUMN time_window_sec INTEGER DEFAULT 60;");
+    if (!ruleCols.includes('group_by')) db.exec("ALTER TABLE detection_rules ADD COLUMN group_by TEXT;");
+    if (!ruleCols.includes('mitre_technique')) db.exec("ALTER TABLE detection_rules ADD COLUMN mitre_technique TEXT;");
+    if (!ruleCols.includes('mitre_technique_id')) db.exec("ALTER TABLE detection_rules ADD COLUMN mitre_technique_id TEXT;");
+    if (!ruleCols.includes('mitre_technique_name')) db.exec("ALTER TABLE detection_rules ADD COLUMN mitre_technique_name TEXT;");
+    if (!ruleCols.includes('mitre_tactic')) db.exec("ALTER TABLE detection_rules ADD COLUMN mitre_tactic TEXT;");
+  }
+
+  // 3. detection_alerts
+  const alertCols = getColumns('detection_alerts');
+  if (alertCols.length > 0) {
+    if (!alertCols.includes('rule_name')) db.exec("ALTER TABLE detection_alerts ADD COLUMN rule_name TEXT;");
+    if (!alertCols.includes('confidence')) db.exec("ALTER TABLE detection_alerts ADD COLUMN confidence INTEGER DEFAULT 85;");
+    if (!alertCols.includes('triggering_event_ids')) db.exec("ALTER TABLE detection_alerts ADD COLUMN triggering_event_ids TEXT;");
+    if (!alertCols.includes('affected_asset_id')) db.exec("ALTER TABLE detection_alerts ADD COLUMN affected_asset_id TEXT;");
+    if (!alertCols.includes('source_ip')) db.exec("ALTER TABLE detection_alerts ADD COLUMN source_ip TEXT;");
+    if (!alertCols.includes('detection_explanation')) db.exec("ALTER TABLE detection_alerts ADD COLUMN detection_explanation TEXT;");
+    if (!alertCols.includes('recommended_actions')) db.exec("ALTER TABLE detection_alerts ADD COLUMN recommended_actions TEXT;");
+    if (!alertCols.includes('incident_id')) db.exec("ALTER TABLE detection_alerts ADD COLUMN incident_id TEXT;");
+    if (!alertCols.includes('occurrence_count')) db.exec("ALTER TABLE detection_alerts ADD COLUMN occurrence_count INTEGER DEFAULT 1;");
+    if (!alertCols.includes('updated_at')) db.exec("ALTER TABLE detection_alerts ADD COLUMN updated_at TEXT;");
+  }
+
+  // 4. correlation_groups
+  const corrCols = getColumns('correlation_groups');
+  if (corrCols.length > 0) {
+    if (!corrCols.includes('correlation_reason')) db.exec("ALTER TABLE correlation_groups ADD COLUMN correlation_reason TEXT DEFAULT 'Multi-factor security event correlation';");
+    if (!corrCols.includes('severity')) db.exec("ALTER TABLE correlation_groups ADD COLUMN severity TEXT DEFAULT 'medium';");
+    if (!corrCols.includes('shared_indicators')) db.exec("ALTER TABLE correlation_groups ADD COLUMN shared_indicators TEXT;");
+    if (!corrCols.includes('affected_assets')) db.exec("ALTER TABLE correlation_groups ADD COLUMN affected_assets TEXT;");
+    if (!corrCols.includes('related_event_ids')) db.exec("ALTER TABLE correlation_groups ADD COLUMN related_event_ids TEXT;");
+    if (!corrCols.includes('related_alert_ids')) db.exec("ALTER TABLE correlation_groups ADD COLUMN related_alert_ids TEXT;");
+    if (!corrCols.includes('incident_id')) db.exec("ALTER TABLE correlation_groups ADD COLUMN incident_id TEXT;");
+    if (!corrCols.includes('updated_at')) db.exec("ALTER TABLE correlation_groups ADD COLUMN updated_at TEXT;");
+  }
+
+  // Indexes
+  try {
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_security_events_time ON security_events(created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_security_events_src_ip ON security_events(source_ip);
+      CREATE INDEX IF NOT EXISTS idx_security_events_event_type ON security_events(event_type);
+      CREATE INDEX IF NOT EXISTS idx_security_events_dedup ON security_events(dedup_hash);
+      CREATE INDEX IF NOT EXISTS idx_detection_alerts_rule ON detection_alerts(rule_id);
+      CREATE INDEX IF NOT EXISTS idx_detection_alerts_status ON detection_alerts(status);
+      CREATE INDEX IF NOT EXISTS idx_detection_alerts_src_ip ON detection_alerts(source_ip);
+      CREATE INDEX IF NOT EXISTS idx_correlation_groups_incident ON correlation_groups(incident_id);
+    `);
+  } catch (_) {}
 }
 
 function seedRolesAndPermissions(db) {
@@ -306,21 +396,188 @@ function migrateFromJSON(db = getDatabase()) {
     stats.assetsMigrated++;
   }
 
-  // 4. Detection Rules Migration
+  // 4. Detection Rules Migration (8 Structured AST Rules)
   const defaultRules = [
-    { id: 'rule-1', name: 'SSH Brute Force Detection', condition: 'failed_attempts > 5 within 60s', severity: 'high', mitre_technique: 'T1110.001 - Brute Force', status: 'active' },
-    { id: 'rule-2', name: 'C2 Beaconing Traffic', condition: 'outbound_interval == regular && port in [4444, 8080, 8443]', severity: 'critical', mitre_technique: 'T1071.001 - Web Protocols', status: 'active' },
-    { id: 'rule-3', name: 'SQL Injection Signature', condition: 'payload matches /(?i)(union.*select|exec.*xp_)/', severity: 'high', mitre_technique: 'T1190 - Exploit Public-Facing Application', status: 'active' },
-    { id: 'rule-4', name: 'Internal Port Scanning Sweep', condition: 'distinct_dest_ports > 25 within 10s', severity: 'medium', mitre_technique: 'T1046 - Network Service Discovery', status: 'active' }
+    {
+      id: 'rule-1',
+      name: 'Brute Force Login Attempt',
+      description: 'Detects 4 or more authentication failure events from the same source IP within a sliding 60-second window.',
+      category: 'Authentication',
+      severity: 'high',
+      event_source: 'auth',
+      condition: JSON.stringify({ field: 'event_type', operator: 'equals', value: 'AUTH_FAILED' }),
+      threshold: 4,
+      time_window_sec: 60,
+      group_by: 'source_ip',
+      mitre_technique: 'T1110.001 - Password Spraying / Brute Force',
+      mitre_technique_id: 'T1110.001',
+      mitre_technique_name: 'Password Spraying / Brute Force',
+      mitre_tactic: 'Credential Access',
+      status: 'active'
+    },
+    {
+      id: 'rule-2',
+      name: 'Suspicious Privileged Account Login',
+      description: 'Detects successful login attempts using high-privilege account names (root, admin, administrator, superuser, system).',
+      category: 'Authentication',
+      severity: 'high',
+      event_source: 'auth',
+      condition: JSON.stringify({
+        AND: [
+          { field: 'event_type', operator: 'equals', value: 'AUTH_SUCCESS' },
+          { field: 'username', operator: 'in', value: ['root', 'admin', 'administrator', 'superuser', 'system'] }
+        ]
+      }),
+      threshold: 1,
+      time_window_sec: 60,
+      group_by: 'username',
+      mitre_technique: 'T1078.001 - Default / Privileged Accounts',
+      mitre_technique_id: 'T1078.001',
+      mitre_technique_name: 'Default / Privileged Accounts',
+      mitre_tactic: 'Initial Access',
+      status: 'active'
+    },
+    {
+      id: 'rule-3',
+      name: 'Horizontal/Vertical Port Scan Sweep',
+      description: 'Detects a single source IP probing 8 or more distinct destination ports within 30 seconds.',
+      category: 'Network',
+      severity: 'medium',
+      event_source: 'network',
+      condition: JSON.stringify({
+        field: 'event_type',
+        operator: 'in',
+        value: ['PORT_SCAN', 'CONNECTION_ATTEMPT', 'TCP_SYN']
+      }),
+      threshold: 8,
+      time_window_sec: 30,
+      group_by: 'source_ip',
+      mitre_technique: 'T1046 - Network Service Discovery',
+      mitre_technique_id: 'T1046',
+      mitre_technique_name: 'Network Service Discovery',
+      mitre_tactic: 'Discovery',
+      status: 'active'
+    },
+    {
+      id: 'rule-4',
+      name: 'Command & Control (C2) Communication Indicator',
+      description: 'Detects outbound network connections to known C2 ports (4444, 8888, 1337) or flagged C2 beaconing activity.',
+      category: 'Network',
+      severity: 'critical',
+      event_source: 'network',
+      condition: JSON.stringify({
+        OR: [
+          { field: 'dest_port', operator: 'in', value: [4444, 8888, 1337] },
+          { field: 'event_type', operator: 'equals', value: 'C2_BEACON' },
+          { field: 'category', operator: 'equals', value: 'Command & Control' }
+        ]
+      }),
+      threshold: 1,
+      time_window_sec: 60,
+      group_by: 'source_ip',
+      mitre_technique: 'T1071.001 - Web Protocols / C2',
+      mitre_technique_id: 'T1071.001',
+      mitre_technique_name: 'Application Layer Protocol: Web Protocols',
+      mitre_tactic: 'Command and Control',
+      status: 'active'
+    },
+    {
+      id: 'rule-5',
+      name: 'Privilege Escalation Process Execution',
+      description: 'Detects execution of suspicious system commands or utilities indicative of privilege escalation (powershell -enc, whoami /priv, mimikatz, certutil).',
+      category: 'Endpoint',
+      severity: 'critical',
+      event_source: 'endpoint',
+      condition: JSON.stringify({
+        AND: [
+          { field: 'event_type', operator: 'in', value: ['PROCESS_CREATE', 'ENDPOINT_COMMAND', 'COMMAND_EXEC'] },
+          {
+            OR: [
+              { field: 'raw_payload', operator: 'contains', value: 'powershell -enc' },
+              { field: 'raw_payload', operator: 'contains', value: 'whoami /priv' },
+              { field: 'raw_payload', operator: 'contains', value: 'mimikatz' },
+              { field: 'raw_payload', operator: 'contains', value: 'certutil -urlcache' },
+              { field: 'event_description', operator: 'contains', value: 'privilege escalation' }
+            ]
+          }
+        ]
+      }),
+      threshold: 1,
+      time_window_sec: 60,
+      group_by: 'hostname',
+      mitre_technique: 'T1059.001 - Command and Scripting Interpreter',
+      mitre_technique_id: 'T1059.001',
+      mitre_technique_name: 'Command and Scripting Interpreter: PowerShell',
+      mitre_tactic: 'Privilege Escalation',
+      status: 'active'
+    },
+    {
+      id: 'rule-6',
+      name: 'Lateral Movement / Multi-Asset Targeting',
+      description: 'Detects an attacker or source IP attempting access or probing across 2 or more distinct monitored network assets within 5 minutes.',
+      category: 'Network',
+      severity: 'high',
+      event_source: 'all',
+      condition: JSON.stringify({ field: 'dest_ip', operator: 'exists' }),
+      threshold: 2,
+      time_window_sec: 300,
+      group_by: 'source_ip',
+      mitre_technique: 'T1021.002 - SMB/Windows Admin Shares',
+      mitre_technique_id: 'T1021.002',
+      mitre_technique_name: 'Remote Services: SMB/Windows Admin Shares',
+      mitre_tactic: 'Lateral Movement',
+      status: 'active'
+    },
+    {
+      id: 'rule-7',
+      name: 'Known Threat Intelligence IOC Match',
+      description: 'Detects network traffic or endpoint telemetry matching high-confidence threat intelligence indicators.',
+      category: 'Threat Intel',
+      severity: 'critical',
+      event_source: 'all',
+      condition: JSON.stringify({ field: 'matched_ioc_id', operator: 'exists' }),
+      threshold: 1,
+      time_window_sec: 60,
+      group_by: 'source_ip',
+      mitre_technique: 'T1071 - Application Layer Protocol',
+      mitre_technique_id: 'T1071',
+      mitre_technique_name: 'Application Layer Protocol',
+      mitre_tactic: 'Command and Control',
+      status: 'active'
+    },
+    {
+      id: 'rule-8',
+      name: 'Credential Compromise Sequence (Failed Logins Followed by Success)',
+      description: 'Detects a successful authentication event following 2 or more failed login attempts from the same source IP within 5 minutes.',
+      category: 'Authentication',
+      severity: 'high',
+      event_source: 'auth',
+      condition: JSON.stringify({ field: 'event_type', operator: 'equals', value: 'AUTH_SUCCESS' }),
+      threshold: 1,
+      time_window_sec: 300,
+      group_by: 'source_ip',
+      mitre_technique: 'T1078 - Valid Accounts',
+      mitre_technique_id: 'T1078',
+      mitre_technique_name: 'Valid Accounts: Local Accounts',
+      mitre_tactic: 'Defense Evasion',
+      status: 'active'
+    }
   ];
 
   const insertRule = db.prepare(`
-    INSERT OR REPLACE INTO detection_rules (id, name, condition, severity, mitre_technique, status)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT OR REPLACE INTO detection_rules (
+      id, name, description, category, severity, event_source, condition,
+      threshold, time_window_sec, group_by, status,
+      mitre_technique, mitre_technique_id, mitre_technique_name, mitre_tactic
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   for (const r of defaultRules) {
-    insertRule.run(r.id, r.name, r.condition, r.severity, r.mitre_technique, r.status);
+    insertRule.run(
+      r.id, r.name, r.description, r.category, r.severity, r.event_source, r.condition,
+      r.threshold, r.time_window_sec, r.group_by, r.status,
+      r.mitre_technique, r.mitre_technique_id, r.mitre_technique_name, r.mitre_tactic
+    );
     stats.rulesMigrated++;
   }
 

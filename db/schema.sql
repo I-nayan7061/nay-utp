@@ -95,18 +95,29 @@ CREATE TABLE IF NOT EXISTS threat_indicators (
 -- 5. Security Events (Telemetry Stream)
 CREATE TABLE IF NOT EXISTS security_events (
   id TEXT PRIMARY KEY,
-  event_type TEXT NOT NULL, -- LOGON, AUTH_FAILED, PORT_SCAN, PROCESS_CREATE, C2_BEACON, etc.
+  timestamp TEXT NOT NULL DEFAULT (datetime('now')),
+  source TEXT NOT NULL DEFAULT 'simulated', -- auth, sysmon, suricata, firewall, web, manual, simulation
+  event_type TEXT NOT NULL,                -- AUTH_SUCCESS, AUTH_FAILED, PORT_SCAN, PROCESS_CREATE, C2_BEACON, etc.
+  category TEXT NOT NULL DEFAULT 'General',-- Authentication, Endpoint, Network, Web Application, Threat Intel
+  severity TEXT NOT NULL DEFAULT 'low',    -- low, medium, high, critical
   source_ip TEXT,
   dest_ip TEXT,
+  source_port INTEGER,
   dest_port INTEGER,
-  target_host TEXT,
+  protocol TEXT,
   username TEXT,
+  hostname TEXT,
+  target_host TEXT,
   command_line TEXT,
   domain TEXT,
-  severity TEXT NOT NULL DEFAULT 'low',
+  asset_id TEXT REFERENCES assets(id) ON DELETE SET NULL,
+  event_description TEXT,
+  raw_payload TEXT,
+  normalized_payload TEXT,
+  tags TEXT,
+  dedup_hash TEXT,
   soar_status TEXT,
   matched_ioc_id TEXT REFERENCES threat_indicators(id) ON DELETE SET NULL,
-  raw_payload TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -114,10 +125,19 @@ CREATE TABLE IF NOT EXISTS security_events (
 CREATE TABLE IF NOT EXISTS detection_rules (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
-  condition TEXT NOT NULL,
-  severity TEXT NOT NULL DEFAULT 'medium',
-  status TEXT NOT NULL DEFAULT 'active', -- active, disabled
+  description TEXT,
+  category TEXT NOT NULL DEFAULT 'Threat Detection',
+  severity TEXT NOT NULL DEFAULT 'medium', -- low, medium, high, critical
+  event_source TEXT NOT NULL DEFAULT 'all',
+  condition TEXT NOT NULL,                -- Structured AST Condition (JSON or DSL)
+  threshold INTEGER NOT NULL DEFAULT 1,
+  time_window_sec INTEGER NOT NULL DEFAULT 60,
+  group_by TEXT,                          -- source_ip, dest_ip, username, target_host
+  status TEXT NOT NULL DEFAULT 'active',   -- active, disabled
   mitre_technique TEXT,
+  mitre_technique_id TEXT,                -- T1110.001
+  mitre_technique_name TEXT,              -- Password Spraying
+  mitre_tactic TEXT,                      -- Credential Access
   created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -126,12 +146,22 @@ CREATE TABLE IF NOT EXISTS detection_rules (
 CREATE TABLE IF NOT EXISTS detection_alerts (
   id TEXT PRIMARY KEY,
   rule_id TEXT REFERENCES detection_rules(id) ON DELETE SET NULL,
+  rule_name TEXT NOT NULL,
   title TEXT NOT NULL,
-  severity TEXT NOT NULL,
+  severity TEXT NOT NULL,                 -- low, medium, high, critical
+  confidence INTEGER NOT NULL DEFAULT 85,
   triggering_event_id TEXT REFERENCES security_events(id) ON DELETE SET NULL,
-  status TEXT NOT NULL DEFAULT 'new', -- new, investigating, closed, incident_created
+  triggering_event_ids TEXT,              -- JSON array of event IDs
+  affected_asset_id TEXT REFERENCES assets(id) ON DELETE SET NULL,
+  source_ip TEXT,
+  detection_explanation TEXT,             -- Deterministic Explanation
+  recommended_actions TEXT,               -- Prescribed Response & Investigation Steps
+  status TEXT NOT NULL DEFAULT 'new',     -- new, acknowledged, investigating, escalated, closed, false_positive
+  incident_id TEXT REFERENCES incidents(id) ON DELETE SET NULL,
+  occurrence_count INTEGER NOT NULL DEFAULT 1,
   details TEXT,
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 -- 7. Incidents & Associated Entities
@@ -201,10 +231,18 @@ CREATE TABLE IF NOT EXISTS incident_evidence (
 CREATE TABLE IF NOT EXISTS correlation_groups (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
+  correlation_reason TEXT NOT NULL DEFAULT 'Multi-factor security event correlation',
   mitre_chain TEXT,
   confidence REAL DEFAULT 0.9,
+  severity TEXT NOT NULL DEFAULT 'medium',
+  shared_indicators TEXT, -- JSON array of shared indicators
+  affected_assets TEXT,   -- JSON array of affected asset IDs
+  related_event_ids TEXT, -- JSON array of event IDs
+  related_alert_ids TEXT, -- JSON array of alert IDs
+  incident_id TEXT REFERENCES incidents(id) ON DELETE SET NULL,
   status TEXT NOT NULL DEFAULT 'active',
-  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE IF NOT EXISTS correlation_events (

@@ -353,6 +353,91 @@ window.NAY = window.NAY || {};
     }
   }
 
+  var alertsCache = [];
+
+  async function loadAlerts() {
+    var alertsListEl = document.getElementById('detection-alerts-list');
+    if (!alertsListEl) return;
+
+    try {
+      var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+        ? window.NAY.auth.authFetch
+        : fetch;
+      var res = await fetchFn('/api/detection/alerts?limit=50');
+      if (res.ok) {
+        var data = await res.json();
+        alertsCache = data.alerts || [];
+        renderAlerts();
+      }
+    } catch (_) {
+      renderAlerts();
+    }
+  }
+
+  function renderAlerts() {
+    var list = document.getElementById('detection-alerts-list');
+    if (!list) return;
+
+    if (!alertsCache || alertsCache.length === 0) {
+      list.innerHTML = '<div style="text-align:center;color:var(--text-muted);padding:var(--sp-6);font-size:0.875rem">No active alerts recorded. Telemetry stream is within normal operational parameters.</div>';
+      return;
+    }
+
+    list.innerHTML = alertsCache.map(function (alert) {
+      var sev = alert.severity || 'medium';
+      var occ = alert.occurrence_count || 1;
+      var recActions = alert.recommended_actions || [];
+      var actionsHtml = recActions.length > 0
+        ? '<div style="margin-top:6px;font-size:0.75rem;color:var(--text-primary)"><strong>Prescribed SOC Actions:</strong><ol style="margin:4px 0 0 16px;padding:0">' +
+          recActions.map(function (a) { return '<li>' + escHtml(a) + '</li>'; }).join('') + '</ol></div>'
+        : '';
+
+      return '<div style="padding:var(--sp-3);background:var(--bg-secondary);border-radius:var(--r-md);border:1px solid var(--border);margin-bottom:var(--sp-2)">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between">' +
+          '<div style="display:flex;align-items:center;gap:var(--sp-2)">' +
+            '<span class="badge badge-' + sev + '">' + sev.toUpperCase() + '</span>' +
+            '<span style="font-size:0.85rem;font-weight:600;color:var(--text-primary)">' + escHtml(alert.title) + '</span>' +
+            (occ > 1 ? '<span style="font-size:0.7rem;background:rgba(255,255,255,0.08);padding:2px 6px;border-radius:4px;color:#00d4ff">Occurrences: ' + occ + '</span>' : '') +
+          '</div>' +
+          '<div style="display:flex;align-items:center;gap:var(--sp-2)">' +
+            '<select class="form-input form-select" style="font-size:0.75rem;padding:2px 8px;height:auto;" onchange="window.NAY.detection.updateStatus(\'' + alert.id + '\', this.value)">' +
+              ['new', 'acknowledged', 'investigating', 'escalated', 'closed', 'false_positive'].map(function (st) {
+                return '<option value="' + st + '"' + (alert.status === st ? ' selected' : '') + '>' + st.toUpperCase() + '</option>';
+              }).join('') +
+            '</select>' +
+          '</div>' +
+        '</div>' +
+        '<div style="margin-top:6px;font-size:0.78rem;color:var(--text-muted);line-height:1.4">' +
+          escHtml(alert.detection_explanation || alert.details || 'Deterministic alert triggered.') +
+        '</div>' +
+        actionsHtml +
+      '</div>';
+    }).join('');
+  }
+
+  async function updateAlertStatus(alertId, newStatus) {
+    var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+      ? window.NAY.auth.authFetch
+      : fetch;
+
+    try {
+      var res = await fetchFn('/api/detection/alerts/' + alertId + '/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: newStatus })
+      });
+      if (res.ok) {
+        if (window.showToast) window.showToast('Alert status updated to ' + newStatus, 'success');
+        await loadAlerts();
+      } else {
+        var err = await res.json().catch(function () { return {}; });
+        if (window.showToast) window.showToast(err.error || 'Failed to update alert status', 'error');
+      }
+    } catch (e) {
+      if (window.showToast) window.showToast('Update error: ' + e.message, 'error');
+    }
+  }
+
   /* ── Init ── */
   function initDetection() {
     renderKPIs();
@@ -361,6 +446,7 @@ window.NAY = window.NAY || {};
     initCategories();
     renderRules();
     loadRulesFromAPI();
+    loadAlerts();
 
     var addBtn = document.getElementById('add-rule-btn');
     if (addBtn) addBtn.onclick = addRule;
@@ -387,5 +473,10 @@ window.NAY = window.NAY || {};
     else { destroyAll(); }
   });
 
-  window.NAY.detection = { initDetection: initDetection, deleteRule: deleteRule };
+  window.NAY.detection = {
+    initDetection: initDetection,
+    deleteRule: deleteRule,
+    loadAlerts: loadAlerts,
+    updateStatus: updateAlertStatus
+  };
 })();
