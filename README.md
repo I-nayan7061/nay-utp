@@ -14,7 +14,7 @@
   <strong>An enterprise-grade, zero-dependency autonomous cybersecurity intelligence platform integrating multi-source event telemetry, AST-driven detection, STIX 2.1 threat intelligence, graph-based attack path anticipation, and controlled SOAR remediation.</strong>
 </p>
 
-[Executive Summary](#-executive-summary) • [Core Modules](#-integrated-soc-dashboard-modules) • [System Architecture](#-seven-phase-system-architecture) • [API Reference](#-unified-rest-api-reference) • [Quick Start](#-quick-start--local-setup) • [Demo Credentials](#-pre-configured-demo-personas)
+[Executive Summary](#-executive-summary) • [Core Modules](#-integrated-soc-dashboard-modules) • [System Architecture](#-seven-phase-system-architecture) • [API Reference](#-unified-rest-api-reference) • [Quick Start](#-quick-start--local-setup)
 
 </div>
 
@@ -148,19 +148,6 @@ The backend exposes an asynchronous RESTful API with SSE real-time streaming:
 - `GET /api/anticipation/attack-paths` — Retrieve graph-modeled attack paths.
 - `GET /api/anticipation/predictions` — Fetch statistical threat forecast models.
 - `GET /api/stream/events` — Server-Sent Events (SSE) live telemetry stream.
-
----
-
-## 🔑 Pre-configured Demo Personas
-
-For academic evaluation, faculty review, and demonstration, 4 role-specific accounts are built in:
-
-| Role | Name | Email | Password | Access Scope |
-|---|---|---|---|---|
-| **SOC Analyst** | Aarav Sharma | `analyst@nayutp.com` | `Demo@1234` | Alert triage, event inspection, incident investigation |
-| **SOC Manager** | Priya Verma | `manager@nayutp.com` | `Demo@1234` | Incident assignment, playbook escalation, correlation oversight |
-| **Security Admin** | Rohan Deshmukh | `admin@nayutp.com` | `Demo@1234` | Rule management, asset configuration, SOAR approval control |
-| **CISO** | Dr. Vikram Malhotra | `ciso@nayutp.com` | `Demo@1234` | Executive dashboard, risk oversight, strategic anticipation |
 
 ---
 
