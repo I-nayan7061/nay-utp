@@ -36,3 +36,8 @@ desktop.ini
 *.pptx
 .codex-*/
 ppt-output/
+
+# Project documentation & verification reports
+SENTIQ_FINAL_CONSOLIDATION/
+SENTIQ_INDEPENDENT_VERIFICATION/
+compile-pdf.js
