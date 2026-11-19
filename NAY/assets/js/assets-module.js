@@ -318,5 +318,49 @@ window.NAY = window.NAY || {};
     if (e.detail.moduleId === 'assets') initAssets();
   });
 
-  window.NAY.assets = { initAssets: initAssets, editAsset: editAsset, deleteAsset: deleteAsset };
+  async function getAssetRisk(assetId) {
+    var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+      ? window.NAY.auth.authFetch
+      : fetch;
+    var res = await fetchFn('/api/assets/' + encodeURIComponent(assetId) + '/risk');
+    return res.json();
+  }
+
+  async function recalculateRisk(assetId) {
+    var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+      ? window.NAY.auth.authFetch
+      : fetch;
+    var res = await fetchFn('/api/assets/' + encodeURIComponent(assetId) + '/risk/recalculate', { method: 'POST' });
+    return res.json();
+  }
+
+  async function listVulnerabilities(filters) {
+    var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+      ? window.NAY.auth.authFetch
+      : fetch;
+    var res = await fetchFn('/api/vulnerabilities');
+    return res.json();
+  }
+
+  async function updateVulnStatus(assetId, vulnId, status, notes) {
+    var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+      ? window.NAY.auth.authFetch
+      : fetch;
+    var res = await fetchFn('/api/vulnerabilities/' + encodeURIComponent(vulnId) + '/status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ asset_id: assetId, status: status, notes: notes })
+    });
+    return res.json();
+  }
+
+  window.NAY.assets = {
+    initAssets: initAssets,
+    editAsset: editAsset,
+    deleteAsset: deleteAsset,
+    getAssetRisk: getAssetRisk,
+    recalculateRisk: recalculateRisk,
+    listVulnerabilities: listVulnerabilities,
+    updateVulnStatus: updateVulnStatus
+  };
 })();

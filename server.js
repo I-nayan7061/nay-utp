@@ -66,7 +66,14 @@ const {
   correlationService,
   notificationService,
   soarService,
-  exportService
+  exportService,
+  vulnerabilityService,
+  riskService,
+  stixService,
+  threatEnrichmentService,
+  relationshipService,
+  decisionService,
+  mitreService
 } = require('./db/services');
 
 // Operational Cybersecurity Engine (Phase 3)
@@ -1546,6 +1553,204 @@ const server = http.createServer(async (req, res) => {
       /* ── Database-Backed Full JSON Export ── */
       if (pathname === '/api/data/export' && req.method === 'GET') {
         return sendJSON(res, 200, exportService.getFullExport());
+      }
+
+      /* ──────────────────────────────────────────────────────────
+         PHASE 4: THREAT INTELLIGENCE, VULNERABILITIES, RISK & DECISIONS
+         ────────────────────────────────────────────────────────── */
+      const query = Object.fromEntries(parsedUrl.searchParams.entries());
+
+      /* ── POST /api/threats/enrich ── */
+      if (pathname === '/api/threats/enrich' && req.method === 'POST') {
+        const body = await readBody(req);
+        if (body.indicators && Array.isArray(body.indicators)) {
+          const results = threatEnrichmentService.enrichBatch(body.indicators);
+          return sendJSON(res, 200, { results });
+        }
+        if (!body.indicator) {
+          return sendJSON(res, 400, { error: 'Indicator string or indicators array is required.' });
+        }
+        const result = threatEnrichmentService.enrich(body.indicator, body.options || {});
+        return sendJSON(res, 200, result);
+      }
+
+      /* ── GET /api/threats/enrich/:indicator ── */
+      if (pathname.startsWith('/api/threats/enrich/') && req.method === 'GET') {
+        const indicator = decodeURIComponent(pathname.replace('/api/threats/enrich/', ''));
+        if (!indicator) return sendJSON(res, 400, { error: 'Indicator required in URL.' });
+        const result = threatEnrichmentService.enrich(indicator);
+        return sendJSON(res, 200, result);
+      }
+
+      /* ── POST /api/stix/import ── */
+      if (pathname === '/api/stix/import' && req.method === 'POST') {
+        const body = await readBody(req);
+        const report = stixService.importBundle(body);
+        return sendJSON(res, report.success ? 200 : 400, report);
+      }
+
+      /* ── GET /api/stix/export ── */
+      if (pathname === '/api/stix/export' && req.method === 'GET') {
+        const bundle = stixService.exportBundle({ limit: 100 });
+        return sendJSON(res, 200, bundle);
+      }
+
+      /* ── GET /api/vulnerabilities ── */
+      if (pathname === '/api/vulnerabilities' && req.method === 'GET') {
+        const filters = {
+          severity: query.severity,
+          known_exploited: query.known_exploited !== undefined ? (query.known_exploited === 'true' || query.known_exploited === '1') : undefined,
+          search: query.search,
+          limit: parseInt(query.limit, 10) || 50,
+          offset: parseInt(query.offset, 10) || 0
+        };
+        const vulns = vulnerabilityService.list(filters);
+        return sendJSON(res, 200, { vulnerabilities: vulns });
+      }
+
+      /* ── POST /api/vulnerabilities ── */
+      if (pathname === '/api/vulnerabilities' && req.method === 'POST') {
+        if (!['soc-manager', 'security-admin', 'ciso'].includes(authUser.role)) {
+          return sendJSON(res, 403, { error: 'Access Denied: Creating vulnerabilities requires SOC Manager, Security Admin, or CISO role.' });
+        }
+        const body = await readBody(req);
+        if (!body.cve_id) return sendJSON(res, 400, { error: 'cve_id is required (e.g. CVE-2024-21887).' });
+        try {
+          const vuln = vulnerabilityService.create(body);
+          return sendJSON(res, 201, { message: 'Vulnerability created / updated successfully.', vulnerability: vuln });
+        } catch (err) {
+          return sendJSON(res, 400, { error: err.message });
+        }
+      }
+
+      /* ── GET /api/vulnerabilities/:id ── */
+      if (pathname.startsWith('/api/vulnerabilities/') && req.method === 'GET' && !pathname.endsWith('/status')) {
+        const vulnId = decodeURIComponent(pathname.replace('/api/vulnerabilities/', ''));
+        const vuln = vulnerabilityService.getById(vulnId);
+        if (!vuln) return sendJSON(res, 404, { error: `Vulnerability not found: ${vulnId}` });
+        return sendJSON(res, 200, vuln);
+      }
+
+      /* ── POST /api/vulnerabilities/bind ── */
+      if (pathname === '/api/vulnerabilities/bind' && req.method === 'POST') {
+        const body = await readBody(req);
+        if (!body.asset_id || !body.vulnerability_id) {
+          return sendJSON(res, 400, { error: 'asset_id and vulnerability_id are required.' });
+        }
+        try {
+          const resBind = vulnerabilityService.bindAsset(body.asset_id, body.vulnerability_id, body);
+          return sendJSON(res, 200, resBind);
+        } catch (err) {
+          return sendJSON(res, 400, { error: err.message });
+        }
+      }
+
+      /* ── PUT or POST /api/vulnerabilities/:id/status ── */
+      if (pathname.startsWith('/api/vulnerabilities/') && pathname.endsWith('/status') && (req.method === 'PUT' || req.method === 'POST')) {
+        const vulnId = decodeURIComponent(pathname.replace('/api/vulnerabilities/', '').replace('/status', ''));
+        const body = await readBody(req);
+        if (!body.asset_id || !body.status) {
+          return sendJSON(res, 400, { error: 'asset_id and status (unpatched, patching, mitigated, remediated) are required.' });
+        }
+        try {
+          const updateRes = vulnerabilityService.updateStatus(body.asset_id, vulnId, body.status, body.notes);
+          return sendJSON(res, 200, updateRes);
+        } catch (err) {
+          return sendJSON(res, 400, { error: err.message });
+        }
+      }
+
+      /* ── GET /api/risk/summary ── */
+      if (pathname === '/api/risk/summary' && req.method === 'GET') {
+        const summary = riskService.getPlatformSummary();
+        return sendJSON(res, 200, summary);
+      }
+
+      /* ── GET /api/assets/:id/risk ── */
+      if (pathname.startsWith('/api/assets/') && pathname.endsWith('/risk') && req.method === 'GET') {
+        const assetId = decodeURIComponent(pathname.replace('/api/assets/', '').replace('/risk', ''));
+        try {
+          const assessment = riskService.getLatestAssessment(assetId);
+          return sendJSON(res, 200, assessment);
+        } catch (err) {
+          return sendJSON(res, 404, { error: err.message });
+        }
+      }
+
+      /* ── POST /api/assets/:id/risk/recalculate ── */
+      if (pathname.startsWith('/api/assets/') && pathname.endsWith('/risk/recalculate') && req.method === 'POST') {
+        const assetId = decodeURIComponent(pathname.replace('/api/assets/', '').replace('/risk/recalculate', ''));
+        try {
+          const fresh = riskService.assessAsset(assetId, { dryRun: false });
+          return sendJSON(res, 200, fresh);
+        } catch (err) {
+          return sendJSON(res, 400, { error: err.message });
+        }
+      }
+
+      /* ── GET /api/analysis/relationships ── */
+      if (pathname === '/api/analysis/relationships' && req.method === 'GET') {
+        const filters = {
+          source_type: query.source_type,
+          target_type: query.target_type,
+          limit: parseInt(query.limit, 10) || 50
+        };
+        const rels = relationshipService.listRelationships(filters);
+        return sendJSON(res, 200, { relationships: rels });
+      }
+
+      /* ── GET /api/analysis/attack-paths ── */
+      if (pathname === '/api/analysis/attack-paths' && req.method === 'GET') {
+        const queryParams = {
+          incident_id: query.incident_id,
+          asset_id: query.asset_id
+        };
+        const paths = relationshipService.traceAttackPath(queryParams);
+        return sendJSON(res, 200, paths);
+      }
+
+      /* ── GET /api/decisions/recommendations ── */
+      if (pathname === '/api/decisions/recommendations' && req.method === 'GET') {
+        const filters = {
+          priority: query.priority,
+          status: query.status,
+          limit: parseInt(query.limit, 10) || 50
+        };
+        let recs = decisionService.listRecommendations(filters);
+        if (recs.length === 0) {
+          recs = decisionService.generateRecommendations();
+        }
+        return sendJSON(res, 200, { recommendations: recs });
+      }
+
+      /* ── POST /api/decisions/generate ── */
+      if (pathname === '/api/decisions/generate' && req.method === 'POST') {
+        const recs = decisionService.generateRecommendations();
+        return sendJSON(res, 200, { count: recs.length, recommendations: recs });
+      }
+
+      /* ── POST /api/incidents/prioritize ── */
+      if (pathname === '/api/incidents/prioritize' && req.method === 'POST') {
+        const prioritized = decisionService.prioritizeIncidents();
+        return sendJSON(res, 200, { count: prioritized.length, incidents: prioritized });
+      }
+
+      /* ── GET /api/mitre/tactics ── */
+      if (pathname === '/api/mitre/tactics' && req.method === 'GET') {
+        return sendJSON(res, 200, { tactics: mitreService.listTactics() });
+      }
+
+      /* ── GET /api/mitre/techniques ── */
+      if (pathname === '/api/mitre/techniques' && req.method === 'GET') {
+        return sendJSON(res, 200, { techniques: mitreService.listTechniques() });
+      }
+
+      /* ── GET /api/mitre/techniques/:id ── */
+      if (pathname.startsWith('/api/mitre/techniques/') && req.method === 'GET') {
+        const techId = decodeURIComponent(pathname.replace('/api/mitre/techniques/', ''));
+        const tech = mitreService.getTechnique(techId);
+        if (!tech) return sendJSON(res, 404, { error: `MITRE technique not found: ${techId}` });
+        return sendJSON(res, 200, tech);
       }
 
       /* ──────────────────────────────────────────────────────────

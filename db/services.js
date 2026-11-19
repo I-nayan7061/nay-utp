@@ -9,6 +9,13 @@ const crypto = require('crypto');
 const { getDatabase } = require('./database');
 const alertManager = require('../engine/alertManager');
 const correlationEngine = require('../engine/correlationEngine');
+const { ThreatEnricher } = require('../engine/threatEnricher');
+const { StixEngine } = require('../engine/stixParser');
+const { MitreAttackEngine } = require('../engine/mitreAttack');
+const { VulnerabilityManager } = require('../engine/vulnManager');
+const { RiskEngine } = require('../engine/riskEngine');
+const { RelationshipEngine } = require('../engine/relationshipEngine');
+const { DecisionEngine } = require('../engine/decisionEngine');
 
 // ── Dashboard Service ──
 const dashboardService = {
@@ -851,6 +858,155 @@ const soarService = {
   }
 };
 
+// ── Phase 4: Threat Intelligence & Vulnerability Services ──
+const vulnerabilityService = {
+  list(filters = {}) {
+    const db = getDatabase();
+    const mgr = new VulnerabilityManager(db);
+    return mgr.listVulnerabilities(filters);
+  },
+
+  getById(id) {
+    const db = getDatabase();
+    const mgr = new VulnerabilityManager(db);
+    return mgr.getVulnerability(id);
+  },
+
+  create(data) {
+    const db = getDatabase();
+    const mgr = new VulnerabilityManager(db);
+    return mgr.upsertVulnerability(data);
+  },
+
+  bindAsset(assetId, vulnId, details = {}) {
+    const db = getDatabase();
+    const mgr = new VulnerabilityManager(db);
+    return mgr.bindToAsset(assetId, vulnId, details);
+  },
+
+  updateStatus(assetId, vulnId, status, notes = '') {
+    const db = getDatabase();
+    const mgr = new VulnerabilityManager(db);
+    return mgr.updateRemediationStatus(assetId, vulnId, status, notes);
+  }
+};
+
+const riskService = {
+  assessAsset(assetId, options = {}) {
+    const db = getDatabase();
+    const engine = new RiskEngine(db);
+    return engine.assessAssetRisk(assetId, options);
+  },
+
+  getLatestAssessment(assetId) {
+    const db = getDatabase();
+    const engine = new RiskEngine(db);
+    return engine.getLatestAssessment(assetId);
+  },
+
+  getAllAssessments() {
+    const db = getDatabase();
+    const engine = new RiskEngine(db);
+    return engine.assessAllAssets();
+  },
+
+  getPlatformSummary() {
+    const db = getDatabase();
+    const engine = new RiskEngine(db);
+    return engine.getPlatformRiskSummary();
+  }
+};
+
+const stixService = {
+  importBundle(bundleRaw) {
+    const db = getDatabase();
+    const engine = new StixEngine(db);
+    return engine.importBundle(bundleRaw);
+  },
+
+  exportBundle(options = {}) {
+    const db = getDatabase();
+    const engine = new StixEngine(db);
+    return engine.exportBundle(options);
+  }
+};
+
+const threatEnrichmentService = {
+  enrich(indicator, options = {}) {
+    const db = getDatabase();
+    const enricher = new ThreatEnricher(db);
+    return enricher.enrich(indicator, options);
+  },
+
+  enrichBatch(indicators = []) {
+    const db = getDatabase();
+    const enricher = new ThreatEnricher(db);
+    return enricher.enrichBatch(indicators);
+  }
+};
+
+const relationshipService = {
+  traceAttackPath(query = {}) {
+    const db = getDatabase();
+    const engine = new RelationshipEngine(db);
+    return engine.traceAttackPath(query);
+  },
+
+  listRelationships(filters = {}) {
+    const db = getDatabase();
+    const engine = new RelationshipEngine(db);
+    return engine.listRelationships(filters);
+  },
+
+  recordRelationship(rel) {
+    const db = getDatabase();
+    const engine = new RelationshipEngine(db);
+    return engine.recordRelationship(rel);
+  }
+};
+
+const decisionService = {
+  generateRecommendations() {
+    const db = getDatabase();
+    const engine = new DecisionEngine(db);
+    return engine.generateRecommendations();
+  },
+
+  listRecommendations(filters = {}) {
+    const db = getDatabase();
+    const engine = new DecisionEngine(db);
+    return engine.listRecommendations(filters);
+  },
+
+  prioritizeIncidents() {
+    const db = getDatabase();
+    const engine = new DecisionEngine(db);
+    return engine.prioritizeIncidents();
+  }
+};
+
+const mitreService = {
+  listTactics() {
+    const engine = new MitreAttackEngine();
+    return engine.listTactics();
+  },
+
+  listTechniques() {
+    const engine = new MitreAttackEngine();
+    return engine.listTechniques();
+  },
+
+  getTechnique(id) {
+    const engine = new MitreAttackEngine();
+    return engine.getTechnique(id);
+  },
+
+  classifyProvenance(item) {
+    const engine = new MitreAttackEngine();
+    return engine.classifyProvenance(item);
+  }
+};
+
 // ── Full System Data Export Service ──
 const exportService = {
   getFullExport() {
@@ -890,5 +1046,12 @@ module.exports = {
   correlationService,
   notificationService,
   soarService,
-  exportService
+  exportService,
+  vulnerabilityService,
+  riskService,
+  stixService,
+  threatEnrichmentService,
+  relationshipService,
+  decisionService,
+  mitreService
 };

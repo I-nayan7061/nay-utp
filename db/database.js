@@ -50,6 +50,9 @@ function getDatabase(dbFilePath = DB_PATH) {
   // Ensure Phase 3 columns & schema migrations
   ensurePhase3Schema(db);
 
+  // Ensure Phase 4 schema, tables & baseline intelligence
+  ensurePhase4Schema(db);
+
   // Seed baseline roles & permissions
   seedRolesAndPermissions(db);
 
@@ -144,6 +147,239 @@ function ensurePhase3Schema(db) {
       CREATE INDEX IF NOT EXISTS idx_detection_alerts_src_ip ON detection_alerts(source_ip);
       CREATE INDEX IF NOT EXISTS idx_correlation_groups_incident ON correlation_groups(incident_id);
     `);
+  } catch (_) {}
+}
+
+function ensurePhase4Schema(db) {
+  function getColumns(table) {
+    try {
+      return db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
+    } catch (_) {
+      return [];
+    }
+  }
+
+  // 1. threat_indicators columns
+  const tiCols = getColumns('threat_indicators');
+  if (tiCols.length > 0) {
+    if (!tiCols.includes('classification')) db.exec("ALTER TABLE threat_indicators ADD COLUMN classification TEXT DEFAULT 'unknown';");
+    if (!tiCols.includes('first_observed')) db.exec("ALTER TABLE threat_indicators ADD COLUMN first_observed TEXT;");
+    if (!tiCols.includes('last_observed')) db.exec("ALTER TABLE threat_indicators ADD COLUMN last_observed TEXT;");
+    if (!tiCols.includes('last_enriched')) db.exec("ALTER TABLE threat_indicators ADD COLUMN last_enriched TEXT;");
+    if (!tiCols.includes('enrichment_sources')) db.exec("ALTER TABLE threat_indicators ADD COLUMN enrichment_sources TEXT;");
+    if (!tiCols.includes('enrichment_data')) db.exec("ALTER TABLE threat_indicators ADD COLUMN enrichment_data TEXT;");
+    if (!tiCols.includes('stix_id')) db.exec("ALTER TABLE threat_indicators ADD COLUMN stix_id TEXT;");
+  }
+
+  // 2. Ensure Phase 4 tables exist
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS vulnerabilities (
+      id TEXT PRIMARY KEY,
+      cve_id TEXT UNIQUE NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT,
+      affected_product TEXT,
+      affected_version TEXT,
+      cvss_score REAL DEFAULT 0.0,
+      cvss_version TEXT DEFAULT '3.1',
+      cvss_severity TEXT DEFAULT 'NONE',
+      cvss_vector TEXT,
+      epss_score REAL DEFAULT 0.0,
+      epss_percentile REAL DEFAULT 0.0,
+      known_exploited INTEGER DEFAULT 0,
+      cisa_kev_date TEXT,
+      remediation_guidance TEXT,
+      references_json TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS asset_vulnerabilities (
+      id TEXT PRIMARY KEY,
+      asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+      vulnerability_id TEXT NOT NULL REFERENCES vulnerabilities(id) ON DELETE CASCADE,
+      remediation_status TEXT NOT NULL DEFAULT 'unpatched',
+      port INTEGER,
+      service TEXT,
+      first_detected TEXT NOT NULL DEFAULT (datetime('now')),
+      last_assessed TEXT NOT NULL DEFAULT (datetime('now')),
+      remediation_notes TEXT,
+      UNIQUE(asset_id, vulnerability_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS stix_objects (
+      id TEXT PRIMARY KEY,
+      type TEXT NOT NULL,
+      spec_version TEXT NOT NULL DEFAULT '2.1',
+      name TEXT,
+      description TEXT,
+      raw_json TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS stix_relationships (
+      id TEXT PRIMARY KEY,
+      source_ref TEXT NOT NULL,
+      target_ref TEXT NOT NULL,
+      relationship_type TEXT NOT NULL,
+      confidence INTEGER DEFAULT 85,
+      raw_json TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS asset_risk_assessments (
+      id TEXT PRIMARY KEY,
+      asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+      risk_score REAL NOT NULL,
+      risk_category TEXT NOT NULL,
+      factor_scores_json TEXT NOT NULL,
+      scoring_model_version TEXT NOT NULL DEFAULT 'v1.0-weighted',
+      explanation TEXT NOT NULL,
+      recommended_actions_json TEXT,
+      assessed_by TEXT DEFAULT 'system',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS security_recommendations (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      recommendation_type TEXT NOT NULL,
+      priority TEXT NOT NULL,
+      target_entity_type TEXT NOT NULL,
+      target_entity_id TEXT NOT NULL,
+      supporting_evidence_json TEXT,
+      rationale TEXT NOT NULL,
+      expected_benefit TEXT NOT NULL,
+      potential_impact TEXT NOT NULL,
+      required_authorization TEXT NOT NULL DEFAULT 'analyst',
+      suggested_steps_json TEXT,
+      confidence INTEGER NOT NULL DEFAULT 90,
+      status TEXT NOT NULL DEFAULT 'active',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS threat_relationships (
+      id TEXT PRIMARY KEY,
+      source_type TEXT NOT NULL,
+      source_id TEXT NOT NULL,
+      target_type TEXT NOT NULL,
+      target_id TEXT NOT NULL,
+      relationship_type TEXT NOT NULL,
+      confidence INTEGER NOT NULL DEFAULT 85,
+      evidence_json TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_vuln_cve ON vulnerabilities(cve_id);
+    CREATE INDEX IF NOT EXISTS idx_vuln_cvss ON vulnerabilities(cvss_score);
+    CREATE INDEX IF NOT EXISTS idx_vuln_epss ON vulnerabilities(epss_score);
+    CREATE INDEX IF NOT EXISTS idx_vuln_kev ON vulnerabilities(known_exploited);
+    CREATE INDEX IF NOT EXISTS idx_asset_vuln_asset ON asset_vulnerabilities(asset_id);
+    CREATE INDEX IF NOT EXISTS idx_asset_vuln_status ON asset_vulnerabilities(remediation_status);
+    CREATE INDEX IF NOT EXISTS idx_stix_obj_type ON stix_objects(type);
+    CREATE INDEX IF NOT EXISTS idx_stix_rel_src ON stix_relationships(source_ref);
+    CREATE INDEX IF NOT EXISTS idx_stix_rel_tgt ON stix_relationships(target_ref);
+    CREATE INDEX IF NOT EXISTS idx_risk_asset ON asset_risk_assessments(asset_id);
+    CREATE INDEX IF NOT EXISTS idx_rec_target ON security_recommendations(target_entity_id);
+    CREATE INDEX IF NOT EXISTS idx_rec_status ON security_recommendations(status);
+    CREATE INDEX IF NOT EXISTS idx_threat_rel_src ON threat_relationships(source_type, source_id);
+    CREATE INDEX IF NOT EXISTS idx_threat_rel_tgt ON threat_relationships(target_type, target_id);
+  `);
+
+  // Update existing threat indicators with sensible classifications if still unknown
+  try {
+    db.prepare("UPDATE threat_indicators SET classification = 'known_malicious' WHERE indicator_value IN ('194.26.29.112', '45.142.166.72') AND (classification IS NULL OR classification = 'unknown')").run();
+    db.prepare("UPDATE threat_indicators SET classification = 'suspicious' WHERE indicator_value = 'edge-auth-telemetry.com' AND (classification IS NULL OR classification = 'unknown')").run();
+  } catch (_) {}
+
+  // Seed baseline vulnerabilities if empty
+  try {
+    const vCount = db.prepare('SELECT COUNT(*) AS count FROM vulnerabilities').get().count;
+    if (vCount === 0) {
+      const insVuln = db.prepare(`
+        INSERT INTO vulnerabilities (
+          id, cve_id, title, description, affected_product, affected_version,
+          cvss_score, cvss_version, cvss_severity, cvss_vector, epss_score, epss_percentile,
+          known_exploited, cisa_kev_date, remediation_guidance, references_json, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+      `);
+
+      const baselineVulns = [
+        [
+          'vuln-1', 'CVE-2024-21887', 'Ivanti Connect Secure Command Injection',
+          'A command injection vulnerability in web components of Ivanti Connect Secure allows an authenticated administrator to send specially crafted requests and execute arbitrary commands on the appliance.',
+          'Ivanti Connect Secure / Policy Secure Gateway', '9.x, 22.x prior to patch',
+          9.1, '3.1', 'CRITICAL', 'CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:C/C:H/I:H/A:H',
+          0.9423, 0.9912, 1, '2024-01-10',
+          'Apply vendor mitigation XML or upgrade to patched firmware immediately. Restrict external management interfaces.',
+          JSON.stringify(['https://nvd.nist.gov/vuln/detail/CVE-2024-21887', 'https://www.cisa.gov/known-exploited-vulnerabilities-catalog'])
+        ],
+        [
+          'vuln-2', 'CVE-2023-34362', 'MOVEit Transfer SQL Injection / RCE',
+          'In Progress MOVEit Transfer before 2021.0.6, 2021.1.4, 2022.0.4, 2022.1.5, 2023.0.1, a SQL injection vulnerability has been found in the MOVEit Transfer web application that could allow an unauthenticated attacker to gain access to the database.',
+          'Progress MOVEit Transfer', 'Prior to 2023.0.1',
+          9.8, '3.1', 'CRITICAL', 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H',
+          0.9712, 0.9984, 1, '2023-06-01',
+          'Apply cumulative security update. Disable external HTTP/HTTPS traffic to MOVEit Transfer until patched.',
+          JSON.stringify(['https://nvd.nist.gov/vuln/detail/CVE-2023-34362', 'https://www.cisa.gov/news-events/cybersecurity-advisories/aa23-158a'])
+        ],
+        [
+          'vuln-3', 'CVE-2023-4966', 'Citrix Bleed Sensitive Information Disclosure',
+          'Citrix NetScaler ADC and NetScaler Gateway contain a buffer-related vulnerability allowing unauthenticated memory exposure, resulting in session hijacking without credentials or MFA.',
+          'Citrix NetScaler ADC / Gateway', '13.0, 13.1, 14.1 prior to October 2023 hotfix',
+          9.4, '3.1', 'CRITICAL', 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N',
+          0.9351, 0.9897, 1, '2023-10-18',
+          'Upgrade to patched versions. Terminate all active and persistent user sessions.',
+          JSON.stringify(['https://nvd.nist.gov/vuln/detail/CVE-2023-4966', 'https://www.cisa.gov/known-exploited-vulnerabilities-catalog'])
+        ],
+        [
+          'vuln-4', 'CVE-2023-38831', 'WinRAR Processing Remote Code Execution',
+          'WinRAR prior to 6.23 allows remote attackers to execute arbitrary code when a user attempts to view a benign file within a ZIP archive.',
+          'RARLAB WinRAR', '< 6.23',
+          7.8, '3.1', 'HIGH', 'CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H',
+          0.6854, 0.9421, 1, '2023-08-23',
+          'Update WinRAR to version 6.23 or later across all endpoints.',
+          JSON.stringify(['https://nvd.nist.gov/vuln/detail/CVE-2023-38831'])
+        ],
+        [
+          'vuln-5', 'CVE-2024-3094', 'XZ Utils Embedded Supply Chain Backdoor',
+          'Malicious code was discovered in the upstream tarballs of xz, starting with version 5.6.0. Through complex obfuscation, the liblzma build script injects an SSH unauthorized bypass.',
+          'XZ Utils / liblzma', '5.6.0, 5.6.1',
+          10.0, '3.1', 'CRITICAL', 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:H/A:H',
+          0.0521, 0.4210, 0, null,
+          'Downgrade xz-utils to 5.4.x or safe distro packages. Audit all OpenSSH daemons linked to liblzma.',
+          JSON.stringify(['https://nvd.nist.gov/vuln/detail/CVE-2024-3094'])
+        ]
+      ];
+
+      for (const v of baselineVulns) {
+        insVuln.run(...v);
+      }
+
+      ensureBaselineAssetVulns(db);
+    }
+  } catch (_) {}
+}
+
+function ensureBaselineAssetVulns(db) {
+  try {
+    const avCount = db.prepare('SELECT COUNT(*) AS count FROM asset_vulnerabilities').get().count;
+    if (avCount === 0) {
+      const insAV = db.prepare(`
+        INSERT OR IGNORE INTO asset_vulnerabilities (
+          id, asset_id, vulnerability_id, remediation_status, port, service, first_detected, last_assessed, remediation_notes
+        ) VALUES (?, ?, ?, ?, ?, ?, datetime('now', '-3 days'), datetime('now'), ?)
+      `);
+
+      const hasAsset = (id) => Boolean(db.prepare('SELECT 1 FROM assets WHERE id = ?').get(id));
+      if (hasAsset('asset-fw-01')) insAV.run('av-1', 'asset-fw-01', 'vuln-1', 'unpatched', 8443, 'VPN Portal', 'Critical perimeter vulnerability exposed directly to WAN.');
+      if (hasAsset('asset-web-01')) insAV.run('av-2', 'asset-web-01', 'vuln-2', 'mitigated', 443, 'HTTPS File Transfer', 'WAF virtual patch applied; vendor binary patch pending scheduled maintenance.');
+      if (hasAsset('asset-dc-01')) insAV.run('av-3', 'asset-dc-01', 'vuln-3', 'patching', 443, 'Citrix SSO Gateway', 'Security team validating hotfix in staging.');
+      if (hasAsset('asset-ws-04')) insAV.run('av-4', 'asset-ws-04', 'vuln-4', 'remediated', null, 'Local App', 'WinRAR 6.24 pushed via Microsoft Endpoint Manager.');
+      if (hasAsset('asset-web-01')) insAV.run('av-5', 'asset-web-01', 'vuln-5', 'unpatched', 22, 'OpenSSH Server', 'Audit required to verify liblzma build version.');
+    }
   } catch (_) {}
 }
 
@@ -395,6 +631,9 @@ function migrateFromJSON(db = getDatabase()) {
     insertAsset.run(a.id, a.name, a.ip, a.type, a.status, a.criticality, a.owner, a.location, a.notes);
     stats.assetsMigrated++;
   }
+
+  // Ensure baseline asset vulnerability relationships
+  ensureBaselineAssetVulns(db);
 
   // 4. Detection Rules Migration (8 Structured AST Rules)
   const defaultRules = [

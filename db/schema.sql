@@ -75,9 +75,10 @@ CREATE TABLE IF NOT EXISTS threat_sources (
 CREATE TABLE IF NOT EXISTS threat_indicators (
   id TEXT PRIMARY KEY,
   indicator_value TEXT NOT NULL,
-  indicator_type TEXT NOT NULL, -- IP, Domain, Port, URL, Hash
+  indicator_type TEXT NOT NULL, -- IP, IPv6, Domain, Port, URL, Hash (MD5, SHA1, SHA256)
   threat_type TEXT,            -- Command Injection, SQL Injection, C2 Beacon, Brute Force, etc.
   category TEXT,               -- Web Shell / C2, Cobalt Strike C2, Exfiltration Gateway, etc.
+  classification TEXT NOT NULL DEFAULT 'unknown', -- known_malicious, suspicious, unknown, known_benign, insufficient_evidence
   severity TEXT NOT NULL DEFAULT 'medium', -- low, medium, high, critical
   confidence INTEGER NOT NULL DEFAULT 85,
   actor TEXT,
@@ -88,6 +89,12 @@ CREATE TABLE IF NOT EXISTS threat_indicators (
   status TEXT NOT NULL DEFAULT 'Active', -- Active, Revoked, Under Investigation
   description TEXT,
   source_id TEXT REFERENCES threat_sources(id) ON DELETE SET NULL,
+  first_observed TEXT,
+  last_observed TEXT,
+  last_enriched TEXT,
+  enrichment_sources TEXT,     -- JSON array of provider names/status
+  enrichment_data TEXT,        -- JSON object containing provider response details
+  stix_id TEXT,                -- Linked STIX 2.1 indicator id
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -290,6 +297,115 @@ CREATE TABLE IF NOT EXISTS response_actions (
   status TEXT NOT NULL DEFAULT 'contained', -- pending_approval, contained, reverted
   result_message TEXT,
   approved_by TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- =====================================================================
+-- Phase 4: Threat Intelligence, Vulnerability Management & Risk Models
+-- =====================================================================
+
+-- 12. Vulnerabilities (CVE, CVSS v3.1, EPSS & CISA KEV)
+CREATE TABLE IF NOT EXISTS vulnerabilities (
+  id TEXT PRIMARY KEY,
+  cve_id TEXT UNIQUE NOT NULL,
+  title TEXT NOT NULL,
+  description TEXT,
+  affected_product TEXT,
+  affected_version TEXT,
+  cvss_score REAL DEFAULT 0.0,
+  cvss_version TEXT DEFAULT '3.1',
+  cvss_severity TEXT DEFAULT 'NONE', -- NONE, LOW, MEDIUM, HIGH, CRITICAL
+  cvss_vector TEXT,
+  epss_score REAL DEFAULT 0.0,       -- 0.00000 - 1.00000
+  epss_percentile REAL DEFAULT 0.0,  -- 0.00000 - 1.00000
+  known_exploited INTEGER DEFAULT 0,  -- 1 if on CISA KEV
+  cisa_kev_date TEXT,
+  remediation_guidance TEXT,
+  references_json TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Asset Vulnerabilities Link (with Remediation Status)
+CREATE TABLE IF NOT EXISTS asset_vulnerabilities (
+  id TEXT PRIMARY KEY,
+  asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+  vulnerability_id TEXT NOT NULL REFERENCES vulnerabilities(id) ON DELETE CASCADE,
+  remediation_status TEXT NOT NULL DEFAULT 'unpatched', -- unpatched, patching, mitigated, remediated
+  port INTEGER,
+  service TEXT,
+  first_detected TEXT NOT NULL DEFAULT (datetime('now')),
+  last_assessed TEXT NOT NULL DEFAULT (datetime('now')),
+  remediation_notes TEXT,
+  UNIQUE(asset_id, vulnerability_id)
+);
+
+-- 13. STIX 2.1 Repository
+CREATE TABLE IF NOT EXISTS stix_objects (
+  id TEXT PRIMARY KEY,               -- e.g. indicator--..., malware--...
+  type TEXT NOT NULL,
+  spec_version TEXT NOT NULL DEFAULT '2.1',
+  name TEXT,
+  description TEXT,
+  raw_json TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS stix_relationships (
+  id TEXT PRIMARY KEY,               -- e.g. relationship--...
+  source_ref TEXT NOT NULL,
+  target_ref TEXT NOT NULL,
+  relationship_type TEXT NOT NULL,
+  confidence INTEGER DEFAULT 85,
+  raw_json TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 14. Asset Risk Assessments (Multi-Factor Explainable Scoring)
+CREATE TABLE IF NOT EXISTS asset_risk_assessments (
+  id TEXT PRIMARY KEY,
+  asset_id TEXT NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+  risk_score REAL NOT NULL,          -- 0.0 to 100.0
+  risk_category TEXT NOT NULL,       -- low, medium, high, critical
+  factor_scores_json TEXT NOT NULL,  -- JSON object with exact weights & factor values
+  scoring_model_version TEXT NOT NULL DEFAULT 'v1.0-weighted',
+  explanation TEXT NOT NULL,
+  recommended_actions_json TEXT,
+  assessed_by TEXT DEFAULT 'system',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 15. Explainable Security Recommendations (Decision Engine)
+CREATE TABLE IF NOT EXISTS security_recommendations (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  recommendation_type TEXT NOT NULL, -- patch, configuration, containment, network_segmentation, credential_rotation
+  priority TEXT NOT NULL,            -- low, medium, high, critical
+  target_entity_type TEXT NOT NULL,  -- asset, vulnerability, incident, alert, indicator
+  target_entity_id TEXT NOT NULL,
+  supporting_evidence_json TEXT,
+  rationale TEXT NOT NULL,
+  expected_benefit TEXT NOT NULL,
+  potential_impact TEXT NOT NULL,
+  required_authorization TEXT NOT NULL DEFAULT 'analyst', -- analyst, soc-manager, security-admin, ciso
+  suggested_steps_json TEXT,
+  confidence INTEGER NOT NULL DEFAULT 90,
+  status TEXT NOT NULL DEFAULT 'active', -- active, implemented, rejected, superseded
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 16. Threat Relationships & Attack-Paths (Graph Provenance)
+CREATE TABLE IF NOT EXISTS threat_relationships (
+  id TEXT PRIMARY KEY,
+  source_type TEXT NOT NULL,         -- indicator, event, alert, incident, asset, vulnerability, mitre_technique
+  source_id TEXT NOT NULL,
+  target_type TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  relationship_type TEXT NOT NULL,   -- indicates, triggers, escalates_to, targets, exploits, executes, mitigates
+  confidence INTEGER NOT NULL DEFAULT 85,
+  evidence_json TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

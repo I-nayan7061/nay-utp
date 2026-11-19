@@ -16,6 +16,13 @@ const detectionEngine = require('./detectionEngine');
 const alertManager = require('./alertManager');
 const correlationEngine = require('./correlationEngine');
 const explainability = require('./explainability');
+const threatEnricher = require('./threatEnricher');
+const stixParser = require('./stixParser');
+const mitreAttack = require('./mitreAttack');
+const vulnManager = require('./vulnManager');
+const riskEngine = require('./riskEngine');
+const relationshipEngine = require('./relationshipEngine');
+const decisionEngine = require('./decisionEngine');
 
 /**
  * High-level orchestration pipeline for ingesting security events:
@@ -160,5 +167,12 @@ module.exports = {
   alertManager,
   correlationEngine,
   explainability,
+  threatEnricher,
+  stixParser,
+  mitreAttack,
+  vulnManager,
+  riskEngine,
+  relationshipEngine,
+  decisionEngine,
   processEventPipeline
 };

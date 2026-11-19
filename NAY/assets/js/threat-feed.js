@@ -290,10 +290,47 @@ window.NAY = window.NAY || {};
     applyFilters();
   });
 
+  async function enrichIndicator(indicator) {
+    var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+      ? window.NAY.auth.authFetch
+      : fetch;
+    var res = await fetchFn('/api/threats/enrich', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ indicator: indicator })
+    });
+    return res.json();
+  }
+
+  async function importStix(bundle) {
+    var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+      ? window.NAY.auth.authFetch
+      : fetch;
+    var res = await fetchFn('/api/stix/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: typeof bundle === 'string' ? bundle : JSON.stringify(bundle)
+    });
+    var data = await res.json();
+    await loadFeedFromAPI();
+    return data;
+  }
+
+  async function exportStix() {
+    var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+      ? window.NAY.auth.authFetch
+      : fetch;
+    var res = await fetchFn('/api/stix/export');
+    return res.json();
+  }
+
   window.NAY.threatFeed = {
     initThreatFeed: initThreatFeed,
     getFeed: loadFeed,
     saveFeed: saveFeed,
+    enrichIndicator: enrichIndicator,
+    importStix: importStix,
+    exportStix: exportStix,
     BENCHMARK_FEED: CURATED_BENCHMARK_FEED
   };
 })();
