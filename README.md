@@ -14,7 +14,7 @@
   <strong>An enterprise-grade, zero-dependency autonomous cybersecurity intelligence platform integrating multi-source event telemetry, AST-driven detection, STIX 2.1 threat intelligence, graph-based attack path anticipation, and controlled SOAR remediation.</strong>
 </p>
 
-[Executive Summary](#-executive-summary) • [Core Modules](#-integrated-soc-dashboard-modules) • [System Architecture](#-seven-phase-system-architecture) • [API Reference](#-unified-rest-api-reference) • [Quick Start](#-quick-start--local-setup) • [Demo Credentials](#-pre-configured-demo-personas) • [Team](#-project-team--academic-credits)
+[Executive Summary](#-executive-summary) • [Core Modules](#-integrated-soc-dashboard-modules) • [System Architecture](#-seven-phase-system-architecture) • [API Reference](#-unified-rest-api-reference) • [Quick Start](#-quick-start--local-setup) • [Demo Credentials](#-pre-configured-demo-personas)
 
 </div>
 
@@ -273,22 +273,6 @@ nay-utp/
 ├── start-localhost.bat                  # One-click Windows launch script
 └── README.md                            # Comprehensive project documentation
 ```
-
----
-
-## 👥 Project Team & Academic Credits
-
-Developed under the **Department of Computer Science & Engineering**, **MIT School of Computing, MIT-ADT University, Pune, India** as part of the Capstone Project (Group **TY-CS-118**).
-
-### Team Members
-- **Nayan Solanki** — *Team Lead* (System Architecture, Detection Engine, Threat Anticipation & Decision Orchestration)
-- **Vansh Gupta** — *Core Developer* (Incident Management, Correlation Engine & SOAR Automation)
-- **Atharva Patre** — *Core Developer* (Asset Visibility, Threat Intelligence & Dashboard UX)
-- **Saurav Kumar** — *Core Developer* (Authentication Security, Database Services & Platform Integration)
-
-### Faculty Guide
-- **Prof. Vikas More** — *Faculty Guide & Academic Supervisor*  
-  Department of Computer Science & Engineering, MIT School of Computing, MIT-ADT University, Pune
 
 ---
 
