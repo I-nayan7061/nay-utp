@@ -5,7 +5,7 @@
 
 .auth-body {
   min-height: 100vh; display: flex;
-  background: var(--bg-primary); overflow: hidden;
+  background: var(--bg-primary); overflow-x: hidden;
 }
 
 /* ---- Left Panel (branding) ---- */
@@ -61,21 +61,39 @@
 
 /* ---- Right Panel (form) ---- */
 .auth-right {
-  width: 480px; flex-shrink: 0; display: flex; flex-direction: column;
-  justify-content: center; padding: var(--sp-12) var(--sp-10);
-  background: var(--bg-secondary); overflow-y: auto; max-height: 100vh;
+  width: 540px; max-width: 100%; flex-shrink: 0; display: flex; flex-direction: column;
+  justify-content: center; padding: 1.5rem 2.25rem;
+  background: var(--bg-secondary); overflow-y: auto; min-height: 100vh;
+  box-sizing: border-box;
 }
 
-.auth-form-header { margin-bottom: var(--sp-8); }
-.auth-form-header h2 { font-size: 1.65rem; font-weight: 800; margin-bottom: var(--sp-2); }
-.auth-form-header p  { font-size: 0.9rem; color: var(--text-secondary); }
+.auth-form-header { margin-bottom: 1rem; }
+.auth-form-header h2 { font-size: 1.5rem; font-weight: 800; margin-bottom: 0.25rem; }
+.auth-form-header p  { font-size: 0.85rem; color: var(--text-secondary); }
 .auth-form-header p a { font-weight: 600; }
 
+.auth-right .form-group {
+  margin-bottom: 0.65rem;
+}
+.auth-right .form-label {
+  font-size: 0.78rem;
+  margin-bottom: 0.2rem;
+}
+.auth-right .form-input,
+.auth-right .form-select {
+  padding: 0.55rem 0.85rem;
+  font-size: 0.875rem;
+}
+.auth-right .form-error {
+  font-size: 0.72rem;
+  min-height: 14px;
+}
+
 /* ---- Password Strength Meter ---- */
-.pw-strength-meter { margin-top: var(--sp-2); }
+.pw-strength-meter { margin-top: 0.15rem; margin-bottom: 0.5rem; }
 .pw-strength-bar {
-  height: 4px; background: var(--bg-elevated); border-radius: var(--r-full);
-  overflow: hidden; margin-bottom: 6px;
+  height: 3px; background: var(--bg-elevated); border-radius: var(--r-full);
+  overflow: hidden; margin-bottom: 4px;
 }
 .pw-strength-fill {
   height: 100%; border-radius: var(--r-full);
@@ -85,18 +103,23 @@
 .pw-strength-fill.weak   { background: var(--red); }
 .pw-strength-fill.medium { background: var(--yellow); }
 .pw-strength-fill.strong { background: var(--green); }
-.pw-strength-label { font-size: 0.72rem; font-weight: 600; }
+.pw-strength-label { font-size: 0.7rem; font-weight: 600; }
 .pw-strength-label.weak   { color: var(--red); }
 .pw-strength-label.medium { color: var(--yellow); }
 .pw-strength-label.strong { color: var(--green); }
 
-.pw-checks { display: flex; flex-direction: column; gap: 3px; margin-top: var(--sp-2); }
+.pw-checks {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 10px;
+  margin-top: 4px;
+}
 .pw-check {
-  font-size: 0.75rem; color: var(--text-muted);
-  display: flex; align-items: center; gap: 5px; transition: color var(--t-fast);
+  font-size: 0.7rem; color: var(--text-muted);
+  display: flex; align-items: center; gap: 4px; transition: color var(--t-fast);
 }
 .pw-check.ok { color: var(--green); }
-.pw-check .check-icon { width: 12px; height: 12px; }
+.pw-check .check-icon { width: 10px; height: 10px; }
 
 /* ---- Submit Button Loading ---- */
 .btn-submit { position: relative; }
@@ -123,8 +146,8 @@
 
 /* ---- Divider text ---- */
 .auth-divider {
-  display: flex; align-items: center; gap: var(--sp-4);
-  margin: var(--sp-6) 0; color: var(--text-muted); font-size: 0.8rem;
+  display: flex; align-items: center; gap: 0.75rem;
+  margin: 0.75rem 0; color: var(--text-muted); font-size: 0.75rem;
 }
 .auth-divider::before, .auth-divider::after {
   content: ''; flex: 1; height: 1px; background: var(--border);
@@ -148,10 +171,10 @@
 .btn-icon { vertical-align: middle; margin-right: 6px; }
 
 /* ---- Two column form row ---- */
-.form-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-4); }
+.form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
 
 /* ---- Footer note ---- */
-.auth-footer-note { font-size: 0.75rem; color: var(--text-muted); text-align: center; margin-top: var(--sp-6); line-height: 1.6; }
+.auth-footer-note { font-size: 0.7rem; color: var(--text-muted); text-align: center; margin-top: 0.75rem; line-height: 1.4; }
 
 /* ---- Responsive ---- */
 @media (max-width: 960px) {
