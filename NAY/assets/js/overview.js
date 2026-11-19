@@ -229,12 +229,16 @@ window.NAY = window.NAY || {};
     initActivityChart();
     initSeverityDonut();
     renderRecentIncidents();
+    loadUnifiedIntelligence();
+    loadDecisions();
 
     var refreshOverview = function () {
       renderRecentIncidents();
       renderKPIs();
       initSeverityDonut();
       initActivityChart();
+      loadUnifiedIntelligence();
+      loadDecisions();
     };
 
     window.addEventListener('incidents:changed', refreshOverview);
@@ -242,9 +246,233 @@ window.NAY = window.NAY || {};
     window.addEventListener('assets:changed', refreshOverview);
   }
 
+  /* ── Phase 7: Unified Intelligence & Decision Orchestration ── */
+  function getAuthHeader() {
+    var session = null;
+    try {
+      session = JSON.parse(sessionStorage.getItem('nay_utp_session') || localStorage.getItem('nay_utp_session') || 'null');
+    } catch (_) {}
+    if (session && session.accessToken) {
+      return { 'Authorization': 'Bearer ' + session.accessToken };
+    }
+    return {};
+  }
+
+  function fetchJSON(url, options) {
+    options = options || {};
+    options.headers = Object.assign({ 'Content-Type': 'application/json' }, getAuthHeader(), options.headers || {});
+    return fetch(url, options).then(function (res) {
+      return res.json().then(function (data) {
+        if (!res.ok) {
+          throw new Error(data.error || 'Server error (' + res.status + ')');
+        }
+        return data;
+      });
+    });
+  }
+
+  function loadUnifiedIntelligence() {
+    fetchJSON('/api/dashboard/unified-intelligence')
+      .then(function (data) {
+        if (!data) return;
+        // Pillar 1: Posture
+        var p1 = data.pillar1_posture || {};
+        var scoreEl = document.getElementById('u-posture-score');
+        var statusEl = document.getElementById('u-posture-status');
+        if (scoreEl) scoreEl.textContent = (p1.postureScore !== undefined ? p1.postureScore : 100) + ' / 100';
+        if (statusEl) statusEl.textContent = 'Risk Tier: ' + (p1.riskTier || 'LOW') + ' (' + (p1.highRiskAssetsCount || 0) + ' high-risk assets)';
+
+        // Pillar 2: Threat Intel
+        var p2 = data.pillar2_threat_intelligence || {};
+        var tiCountEl = document.getElementById('u-ti-count');
+        var tiConfEl = document.getElementById('u-ti-conf');
+        if (tiCountEl) tiCountEl.textContent = p2.activeIndicatorsCount !== undefined ? p2.activeIndicatorsCount : '0';
+        if (tiConfEl) tiConfEl.textContent = 'Avg Confidence: ' + (p2.averageConfidence || 85) + '%';
+
+        // Pillar 3: Detection Engine
+        var p3 = data.pillar3_detection_investigation || {};
+        var detAlertsEl = document.getElementById('u-detect-alerts');
+        var detIncsEl = document.getElementById('u-detect-incidents');
+        if (detAlertsEl) detAlertsEl.textContent = p3.totalAlerts !== undefined ? p3.totalAlerts : '0';
+        if (detIncsEl) detIncsEl.textContent = 'Open Incidents: ' + (p3.openIncidentsCount !== undefined ? p3.openIncidentsCount : '0');
+
+        // Pillar 4: Threat Anticipation
+        var p4 = data.pillar4_threat_anticipation || {};
+        var antWarnEl = document.getElementById('u-ant-warnings');
+        var antFcstEl = document.getElementById('u-ant-forecasts');
+        if (antWarnEl) antWarnEl.textContent = p4.activeWarningsCount !== undefined ? p4.activeWarningsCount : '0';
+        if (antFcstEl) antFcstEl.textContent = 'Active Forecasts: ' + (p4.activeForecastsCount !== undefined ? p4.activeForecastsCount : '0');
+
+        // Pillar 5: Response & SOAR
+        var p5 = data.pillar5_response_remediation || {};
+        var soarActEl = document.getElementById('u-soar-actions');
+        var soarPendEl = document.getElementById('u-soar-pending');
+        if (soarActEl) soarActEl.textContent = p5.totalActionsExecuted !== undefined ? p5.totalActionsExecuted : '0';
+        if (soarPendEl) soarPendEl.textContent = 'Pending Approvals: ' + (p5.pendingApprovalsCount !== undefined ? p5.pendingApprovalsCount : '0');
+
+        // Pillar 6: Decision Queue
+        var p6 = data.pillar6_decision_orchestration || {};
+        var decCntEl = document.getElementById('u-decision-count');
+        var decP1El = document.getElementById('u-decision-p1');
+        if (decCntEl) decCntEl.textContent = p6.totalDecisions !== undefined ? p6.totalDecisions : '0';
+        if (decP1El) decP1El.textContent = 'P1 Critical: ' + (p6.p1DecisionsCount || 0) + ' | P2 High: ' + (p6.p2DecisionsCount || 0);
+      })
+      .catch(function (err) {
+        console.warn('[Unified Intelligence Load Error]', err.message);
+      });
+
+    // Also fetch system health status
+    fetchJSON('/api/system/health')
+      .then(function (hlth) {
+        if (!hlth) return;
+        var hStatus = document.getElementById('u-health-status');
+        var hMem = document.getElementById('u-health-mem');
+        if (hStatus) hStatus.textContent = hlth.status.toUpperCase() + ' (WAL Mode: ' + (hlth.database ? hlth.database.journalMode : 'WAL') + ')';
+        if (hMem && hlth.system) hMem.textContent = hlth.system.memoryRssMb + ' MB';
+      })
+      .catch(function () {});
+  }
+
+  function loadDecisions() {
+    var tbody = document.getElementById('decisions-queue-tbody');
+    if (!tbody) return;
+    fetchJSON('/api/decisions?limit=10')
+      .then(function (res) {
+        var decisions = res.decisions || [];
+        if (decisions.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:1.5rem">No decisions in queue. Run a scenario or evaluate incidents to generate decision records.</td></tr>';
+          return;
+        }
+        var pBadge = function (p) {
+          if (p === 'P1') return '<span class="badge badge-critical" style="font-weight:700;">P1 - CRITICAL</span>';
+          if (p === 'P2') return '<span class="badge badge-high" style="font-weight:700;">P2 - HIGH</span>';
+          if (p === 'P3') return '<span class="badge badge-medium" style="font-weight:700;">P3 - MEDIUM</span>';
+          return '<span class="badge badge-low" style="font-weight:700;">P4 - LOW</span>';
+        };
+        tbody.innerHTML = decisions.map(function (d) {
+          var isRouted = d.status === 'ROUTED' || d.status === 'EXECUTED';
+          var btn = isRouted
+            ? '<span style="color:#22c55e; font-size:0.75rem; font-weight:600;">✓ Routed</span>'
+            : '<button type="button" class="btn btn-sm btn-primary" onclick="window.NAY.overview.routeDecision(\'' + d.id + '\')" style="padding:2px 8px; font-size:0.75rem;">Route to SOAR</button>';
+          var just = (d.explanation || d.decision_justification || '').slice(0, 100);
+          return '<tr>' +
+            '<td><span class="text-mono" style="font-size:0.75rem; color:#06b6d4;">' + escHtml(d.id.slice(-8)) + '</span></td>' +
+            '<td>' + pBadge(d.priority) + '</td>' +
+            '<td><strong>' + (d.priority_score || d.score || '—') + '</strong>/100</td>' +
+            '<td><span class="text-mono" style="font-size:0.75rem;">' + escHtml(d.incident_id || 'N/A') + '</span></td>' +
+            '<td><span style="font-size:0.82rem; font-weight:600;">' + escHtml(d.recommended_action || 'INVESTIGATE') + '</span></td>' +
+            '<td><span style="font-size:0.75rem; color:#94a3b8;" title="' + escHtml(d.explanation || '') + '">' + escHtml(just) + '…</span></td>' +
+            '<td>' + btn + '</td>' +
+            '</tr>';
+        }).join('');
+      })
+      .catch(function (err) {
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#f43f5e;padding:1.5rem">Error loading decisions: ' + escHtml(err.message) + '</td></tr>';
+      });
+  }
+
+  function routeDecision(id) {
+    if (!confirm('Route decision #' + id + ' to Phase 5 SOAR Response Engine? (High-impact actions will require manager authorization)')) return;
+    fetchJSON('/api/decisions/' + id + '/route-action', { method: 'POST', body: JSON.stringify({}) })
+      .then(function (res) {
+        alert('Action successfully routed to SOAR!\nAction ID: ' + res.routedAction.actionId + '\nStatus: ' + res.routedAction.status);
+        loadDecisions();
+        loadUnifiedIntelligence();
+      })
+      .catch(function (err) {
+        alert('Failed to route decision: ' + err.message);
+      });
+  }
+
+  function runScenario() {
+    var sel = document.getElementById('scenario-selector');
+    var scenarioType = sel ? sel.value : 'brute_force';
+    var btn = document.getElementById('btn-run-scenario');
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ Executing…'; }
+
+    fetchJSON('/api/workflows/run-scenario', {
+      method: 'POST',
+      body: JSON.stringify({ scenarioType: scenarioType })
+    })
+      .then(function (res) {
+        alert('Scenario "' + scenarioType + '" completed successfully!\nGenerated Incident: ' + (res.results.incidentId || 'None') + '\nDecision: ' + (res.results.decision ? res.results.decision.priority : 'N/A') + '\nSOAR Action: ' + (res.results.routedAction ? res.results.routedAction.status : 'N/A'));
+        loadUnifiedIntelligence();
+        loadDecisions();
+        renderKPIs();
+        renderRecentIncidents();
+      })
+      .catch(function (err) {
+        alert('Scenario execution failed: ' + err.message);
+      })
+      .finally(function () {
+        if (btn) { btn.disabled = false; btn.textContent = '⚡ Run Scenario'; }
+      });
+  }
+
+  function exportExecutiveReport() {
+    fetchJSON('/api/reports/executive')
+      .then(function (rep) {
+        var blob = new Blob([JSON.stringify(rep, null, 2)], { type: 'application/json' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = 'sentiq-executive-posture-report-' + Date.now() + '.json';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      })
+      .catch(function (err) {
+        alert('Failed to export executive report: ' + err.message);
+      });
+  }
+
+  function exportCSV() {
+    var headers = getAuthHeader();
+    fetch('/api/reports/export?type=incidents&format=csv', { headers: headers })
+      .then(function (res) {
+        if (!res.ok) throw new Error('Export failed: ' + res.statusText);
+        return res.blob();
+      })
+      .then(function (blob) {
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = 'sentiq-incidents-export-' + Date.now() + '.csv';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      })
+      .catch(function (err) {
+        alert('CSV Export error: ' + err.message);
+      });
+  }
+
+  function optimizeDB() {
+    fetchJSON('/api/system/optimize', { method: 'POST', body: JSON.stringify({}) })
+      .then(function (res) {
+        var idxEl = document.getElementById('u-health-idx');
+        if (idxEl) idxEl.textContent = '15 Indexes Verified (' + res.indexesApplied + ' new)';
+        alert('Database indexes verified & optimized successfully!');
+      })
+      .catch(function (err) {
+        alert('Optimization failed: ' + err.message);
+      });
+  }
+
   window.addEventListener('module:activate', function (e) {
     if (e.detail.moduleId === 'overview') { destroyAll(); initOverview(); }
   });
 
-  window.NAY.overview = { initOverview: initOverview };
+  window.NAY.overview = {
+    initOverview: initOverview,
+    loadUnifiedIntelligence: loadUnifiedIntelligence,
+    loadDecisions: loadDecisions,
+    routeDecision: routeDecision,
+    runScenario: runScenario,
+    exportExecutiveReport: exportExecutiveReport,
+    exportCSV: exportCSV,
+    optimizeDB: optimizeDB
+  };
 })();

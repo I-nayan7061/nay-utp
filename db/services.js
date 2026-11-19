@@ -28,6 +28,14 @@ const { PredictiveAnalyticsEngine } = require('../engine/predictiveAnalyticsEngi
 const { ContinuousLearningEngine } = require('../engine/continuousLearningEngine');
 const { ProactiveRecommendationEngine } = require('../engine/proactiveRecommendationEngine');
 const { DataQualityEngine } = require('../engine/dataQualityEngine');
+const { LifecycleOrchestrator } = require('../engine/lifecycleOrchestrator');
+const { DecisionOrchestrationEngine } = require('../engine/decisionOrchestrationEngine');
+const { UnifiedDashboardEngine } = require('../engine/unifiedDashboardEngine');
+const { ScenarioWorkflowRunner } = require('../engine/scenarioWorkflowRunner');
+const { DataConsistencyEngine } = require('../engine/dataConsistencyEngine');
+const { PerformanceOptimizationEngine } = require('../engine/performanceOptimizationEngine');
+const { SystemHealthManager } = require('../engine/systemHealthManager');
+const { ReportingEngine } = require('../engine/reportingEngine');
 
 // ── Dashboard Service ──
 const dashboardService = {
@@ -1417,6 +1425,171 @@ const dataQualityService = {
   }
 };
 
+// ── Phase 7 Services ──
+
+const lifecycleService = {
+  getCatalog() {
+    const db = getDatabase();
+    const orchestrator = new LifecycleOrchestrator(db);
+    return orchestrator.getStageCatalog();
+  },
+  listStages() {
+    return this.getCatalog();
+  },
+  processEvent(rawEvent, user) {
+    const db = getDatabase();
+    const orchestrator = new LifecycleOrchestrator(db);
+    return orchestrator.processEventThroughLifecycle(rawEvent, user);
+  },
+  executeLifecyclePipeline(rawEvent, user) {
+    return this.processEvent(rawEvent, user);
+  },
+  getLineage(entityType, entityId) {
+    const db = getDatabase();
+    const orchestrator = new LifecycleOrchestrator(db);
+    return orchestrator.getLineageForEntity(entityType, entityId);
+  },
+  getEntityLineage(entityType, entityId) {
+    return this.getLineage(entityType, entityId);
+  }
+};
+
+const decisionOrchestrationService = {
+  evaluateDecision(context, user) {
+    const db = getDatabase();
+    const engine = new DecisionOrchestrationEngine(db);
+    return engine.evaluateDecisionForContext(context, user);
+  },
+  listDecisions(filters = {}) {
+    const db = getDatabase();
+    const engine = new DecisionOrchestrationEngine(db);
+    return engine.listDecisions(filters);
+  },
+  getDecision(id) {
+    const db = getDatabase();
+    const engine = new DecisionOrchestrationEngine(db);
+    return engine.getDecisionById(id);
+  },
+  routeAction(decisionId, options = {}, user) {
+    if (options && options.role && !user) {
+      user = options;
+      options = {};
+    }
+    const db = getDatabase();
+    const engine = new DecisionOrchestrationEngine(db);
+    return engine.routeDecisionToAction(decisionId, options, user);
+  }
+};
+
+const unifiedDashboardService = {
+  getUnifiedIntelligence() {
+    const db = getDatabase();
+    const engine = new UnifiedDashboardEngine(db);
+    return engine.getUnifiedIntelligence();
+  },
+  getUnifiedDashboard() {
+    return this.getUnifiedIntelligence();
+  }
+};
+
+const scenarioWorkflowService = {
+  listScenarios() {
+    return [
+      { id: 'brute_force', name: 'Brute Force Attack Lifecycle' },
+      { id: 'malicious_indicator', name: 'Malicious C2 Indicator Ingestion' },
+      { id: 'vulnerable_asset', name: 'Critical Asset & KEV Exploit' },
+      { id: 'emerging_threat', name: 'Emerging Threat Anticipation' }
+    ];
+  },
+  runScenario(scenarioName, options = {}, user) {
+    if (options && options.role && !user) {
+      user = options;
+      options = {};
+    }
+    const db = getDatabase();
+    const runner = new ScenarioWorkflowRunner(db);
+    if (scenarioName === 'brute_force' || scenarioName === 'workflow_1') {
+      return runner.runBruteForceWorkflow(options, user);
+    } else if (scenarioName === 'malicious_indicator' || scenarioName === 'workflow_2') {
+      return runner.runMaliciousIndicatorWorkflow(options, user);
+    } else if (scenarioName === 'vulnerable_asset' || scenarioName === 'workflow_3') {
+      return runner.runVulnerableAssetWorkflow(options, user);
+    } else if (scenarioName === 'emerging_threat' || scenarioName === 'workflow_4') {
+      return runner.runEmergingThreatWorkflow(options, user);
+    } else {
+      throw new Error(`Unknown scenario workflow: ${scenarioName}`);
+    }
+  }
+};
+
+const dataConsistencyService = {
+  runAudit() {
+    const db = getDatabase();
+    const engine = new DataConsistencyEngine(db);
+    return engine.runConsistencyAudit();
+  },
+  runIntegrityAudit() {
+    return this.runAudit();
+  }
+};
+
+const performanceOptimizationService = {
+  applyOptimizations() {
+    const db = getDatabase();
+    const engine = new PerformanceOptimizationEngine(db);
+    return engine.applyOptimizations();
+  },
+  applyIndexes() {
+    return this.applyOptimizations();
+  },
+  runBenchmark() {
+    const db = getDatabase();
+    const engine = new PerformanceOptimizationEngine(db);
+    return engine.runBenchmark();
+  },
+  benchmarkQueries() {
+    return this.runBenchmark();
+  }
+};
+
+const systemHealthService = {
+  getHealth() {
+    const db = getDatabase();
+    const manager = new SystemHealthManager(db);
+    return manager.getHealthStatus();
+  },
+  getHealthStatus() {
+    return this.getHealth();
+  }
+};
+
+const reportingService = {
+  getExecutiveReport(options = {}) {
+    const db = getDatabase();
+    const engine = new ReportingEngine(db);
+    return engine.generateExecutiveReport(options);
+  },
+  generateExecutiveReport(options = {}) {
+    return this.getExecutiveReport(options);
+  },
+  exportCSV(reportType = 'incidents') {
+    const db = getDatabase();
+    const engine = new ReportingEngine(db);
+    const res = engine.exportToCSV(reportType);
+    return typeof res === 'object' && res.csv_data ? res.csv_data : res;
+  },
+  exportDataset(type = 'incidents', format = 'json') {
+    const db = getDatabase();
+    const engine = new ReportingEngine(db);
+    if (format === 'csv') {
+      const res = engine.exportToCSV(type);
+      return typeof res === 'object' && res.csv_data ? res.csv_data : res;
+    } else {
+      return engine.exportToJSON(type);
+    }
+  }
+};
+
 module.exports = {
   dashboardService,
   threatService,
@@ -1447,5 +1620,13 @@ module.exports = {
   feedbackService,
   ruleImprovementService,
   proactiveRecommendationService,
-  dataQualityService
+  dataQualityService,
+  lifecycleService,
+  decisionOrchestrationService,
+  unifiedDashboardService,
+  scenarioWorkflowService,
+  dataConsistencyService,
+  performanceOptimizationService,
+  systemHealthService,
+  reportingService
 };

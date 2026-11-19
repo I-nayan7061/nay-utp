@@ -85,7 +85,16 @@ const {
   feedbackService,
   ruleImprovementService,
   proactiveRecommendationService,
-  dataQualityService
+  dataQualityService,
+  // Phase 7: Unified Intelligence & Platform Optimization Services
+  lifecycleService,
+  decisionOrchestrationService,
+  unifiedDashboardService,
+  scenarioWorkflowService,
+  dataConsistencyService,
+  performanceOptimizationService,
+  systemHealthService,
+  reportingService
 } = require('./db/services');
 
 // Operational Cybersecurity Engine (Phase 3 & Phase 5)
@@ -2525,6 +2534,194 @@ const server = http.createServer(async (req, res) => {
           return sendJSON(res, 200, audit);
         } catch (audErr) {
           return sendJSON(res, 500, { error: audErr.message });
+        }
+      }
+
+      /* ──────────────────────────────────────────────────────────
+         PHASE 7: UNIFIED SECURITY INTELLIGENCE, DECISION ORCHESTRATION & PLATFORM OPTIMIZATION
+         ────────────────────────────────────────────────────────── */
+
+      /* ── 1. Lifecycle Orchestrator Endpoints ── */
+      if (pathname === '/api/lifecycle/stages' && req.method === 'GET') {
+        const stages = lifecycleService.listStages();
+        return sendJSON(res, 200, { stages });
+      }
+
+      if (pathname === '/api/lifecycle/execute-pipeline' && req.method === 'POST') {
+        if (authUser.role === 'viewer') {
+          return sendJSON(res, 403, { error: 'Access Denied: Viewers cannot execute lifecycle pipeline.' });
+        }
+        const body = await readBody(req);
+        try {
+          const result = await lifecycleService.executeLifecyclePipeline(body, authUser);
+          logSecurityEvent('LIFECYCLE_PIPELINE_EXECUTED', 'info', { eventId: result.eventId, traceId: result.traceId }, req, authUser);
+          return sendJSON(res, 200, result);
+        } catch (pipeErr) {
+          return sendJSON(res, 400, { error: pipeErr.message });
+        }
+      }
+
+      const lifecycleLineageMatch = matchRoute('/api/lifecycle/lineage/:entityType/:entityId', pathname);
+      if (lifecycleLineageMatch && req.method === 'GET') {
+        const { entityType, entityId } = lifecycleLineageMatch;
+        const lineage = lifecycleService.getEntityLineage(entityType, entityId);
+        return sendJSON(res, 200, { entityType, entityId, lineage });
+      }
+
+      /* ── 2. Decision Orchestration Endpoints ── */
+      if (pathname === '/api/decisions' && req.method === 'GET') {
+        const filters = {
+          priority: parsedUrl.searchParams.get('priority'),
+          status: parsedUrl.searchParams.get('status'),
+          incident_id: parsedUrl.searchParams.get('incident_id'),
+          limit: parseInt(parsedUrl.searchParams.get('limit') || '50', 10),
+          offset: parseInt(parsedUrl.searchParams.get('offset') || '0', 10)
+        };
+        const decisions = decisionOrchestrationService.listDecisions(filters);
+        return sendJSON(res, 200, { decisions, count: decisions.length });
+      }
+
+      if (pathname === '/api/decisions/evaluate' && req.method === 'POST') {
+        if (authUser.role === 'viewer') {
+          return sendJSON(res, 403, { error: 'Access Denied: Viewers cannot evaluate decisions.' });
+        }
+        const body = await readBody(req);
+        try {
+          const decision = await decisionOrchestrationService.evaluateDecision(body.incidentId || body.incident_id, body.options || {});
+          logSecurityEvent('DECISION_EVALUATED', 'info', { decisionId: decision.id, priority: decision.priority, incidentId: decision.incident_id }, req, authUser);
+          return sendJSON(res, 201, { message: 'Decision evaluated successfully', decision });
+        } catch (decErr) {
+          return sendJSON(res, 400, { error: decErr.message });
+        }
+      }
+
+      const decisionRouteMatch = matchRoute('/api/decisions/:id/route-action', pathname);
+      if (decisionRouteMatch && req.method === 'POST') {
+        if (authUser.role === 'viewer') {
+          return sendJSON(res, 403, { error: 'Access Denied: Viewers cannot route decisions to response actions.' });
+        }
+        try {
+          const routed = await decisionOrchestrationService.routeAction(decisionRouteMatch.id, authUser);
+          logSecurityEvent('DECISION_ACTION_ROUTED', 'info', { decisionId: decisionRouteMatch.id, actionId: routed.actionId, actionType: routed.actionType, status: routed.status }, req, authUser);
+          return sendJSON(res, 200, { message: 'Decision action routed successfully', routedAction: routed });
+        } catch (routeErr) {
+          return sendJSON(res, 400, { error: routeErr.message });
+        }
+      }
+
+      const decisionSingleMatch = matchRoute('/api/decisions/:id', pathname);
+      if (decisionSingleMatch && req.method === 'GET') {
+        if (decisionSingleMatch.id !== 'recommendations' && decisionSingleMatch.id !== 'generate' && decisionSingleMatch.id !== 'evaluate') {
+          const decision = decisionOrchestrationService.getDecision(decisionSingleMatch.id);
+          if (!decision) return sendJSON(res, 404, { error: `Decision not found: ${decisionSingleMatch.id}` });
+          return sendJSON(res, 200, { decision });
+        }
+      }
+
+      /* ── 3. Centralized Security Intelligence Dashboard ── */
+      if (pathname === '/api/dashboard/unified-intelligence' && req.method === 'GET') {
+        try {
+          const dashboardData = await unifiedDashboardService.getUnifiedDashboard();
+          return sendJSON(res, 200, dashboardData);
+        } catch (dashErr) {
+          return sendJSON(res, 500, { error: dashErr.message });
+        }
+      }
+
+      /* ── 4. End-to-End Scenario Workflows ── */
+      if (pathname === '/api/workflows/scenarios' && req.method === 'GET') {
+        const scenarios = scenarioWorkflowService.listScenarios();
+        return sendJSON(res, 200, { scenarios });
+      }
+
+      if (pathname === '/api/workflows/run-scenario' && req.method === 'POST') {
+        if (authUser.role === 'viewer') {
+          return sendJSON(res, 403, { error: 'Access Denied: Viewers cannot execute scenario workflows.' });
+        }
+        const body = await readBody(req);
+        const scenarioType = body.scenarioType || body.scenario_type || body.type;
+        if (!scenarioType) {
+          return sendJSON(res, 400, { error: 'scenarioType is required (brute_force, malicious_indicator, vulnerable_asset, emerging_threat)' });
+        }
+        try {
+          const results = await scenarioWorkflowService.runScenario(scenarioType, authUser);
+          logSecurityEvent('SCENARIO_WORKFLOW_EXECUTED', 'info', { scenarioType, incidentId: results.incidentId }, req, authUser);
+          return sendJSON(res, 200, { message: `Scenario ${scenarioType} executed successfully`, results });
+        } catch (scenErr) {
+          return sendJSON(res, 400, { error: scenErr.message });
+        }
+      }
+
+      /* ── 5. Platform Integrity, Indexing & Performance Benchmarking ── */
+      if (pathname === '/api/system/data-integrity' && req.method === 'GET') {
+        try {
+          const audit = await dataConsistencyService.runIntegrityAudit();
+          return sendJSON(res, 200, { audit });
+        } catch (intErr) {
+          return sendJSON(res, 500, { error: intErr.message });
+        }
+      }
+
+      if (pathname === '/api/system/optimize' && req.method === 'POST') {
+        if (authUser.role === 'viewer') {
+          return sendJSON(res, 403, { error: 'Access Denied: Viewers cannot execute database optimization.' });
+        }
+        try {
+          const result = await performanceOptimizationService.applyIndexes();
+          logSecurityEvent('DATABASE_OPTIMIZATION_APPLIED', 'info', { indexesApplied: result.indexesApplied }, req, authUser);
+          return sendJSON(res, 200, result);
+        } catch (optErr) {
+          return sendJSON(res, 500, { error: optErr.message });
+        }
+      }
+
+      if (pathname === '/api/system/benchmark' && req.method === 'GET') {
+        try {
+          const benchmarks = await performanceOptimizationService.benchmarkQueries();
+          return sendJSON(res, 200, benchmarks);
+        } catch (benchErr) {
+          return sendJSON(res, 500, { error: benchErr.message });
+        }
+      }
+
+      /* ── 6. Observability, System Health & Diagnostics ── */
+      if (pathname === '/api/system/health' && req.method === 'GET') {
+        try {
+          const health = await systemHealthService.getHealthStatus();
+          return sendJSON(res, 200, health);
+        } catch (hlthErr) {
+          return sendJSON(res, 500, { error: hlthErr.message });
+        }
+      }
+
+      /* ── 7. Reporting & Multi-Format Export Engine ── */
+      if (pathname === '/api/reports/executive' && req.method === 'GET') {
+        try {
+          const report = await reportingService.generateExecutiveReport();
+          return sendJSON(res, 200, report);
+        } catch (repErr) {
+          return sendJSON(res, 500, { error: repErr.message });
+        }
+      }
+
+      if (pathname === '/api/reports/export' && req.method === 'GET') {
+        const type = parsedUrl.searchParams.get('type') || 'incidents';
+        const format = (parsedUrl.searchParams.get('format') || 'json').toLowerCase();
+        try {
+          if (format === 'csv') {
+            const csvData = await reportingService.exportDataset(type, 'csv');
+            res.writeHead(200, {
+              'Content-Type': 'text/csv; charset=utf-8',
+              'Content-Disposition': `attachment; filename="sentiq-${type}-${Date.now()}.csv"`,
+              'Cache-Control': 'no-store'
+            });
+            return res.end(csvData);
+          } else {
+            const jsonData = await reportingService.exportDataset(type, 'json');
+            return sendJSON(res, 200, { type, count: jsonData.length, data: jsonData });
+          }
+        } catch (expErr) {
+          return sendJSON(res, 400, { error: expErr.message });
         }
       }
 

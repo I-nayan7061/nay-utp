@@ -35,6 +35,14 @@ const { PredictiveAnalyticsEngine } = require('./predictiveAnalyticsEngine');
 const { ContinuousLearningEngine } = require('./continuousLearningEngine');
 const { ProactiveRecommendationEngine } = require('./proactiveRecommendationEngine');
 const { DataQualityEngine } = require('./dataQualityEngine');
+const { LifecycleOrchestrator } = require('./lifecycleOrchestrator');
+const { DecisionOrchestrationEngine } = require('./decisionOrchestrationEngine');
+const { UnifiedDashboardEngine } = require('./unifiedDashboardEngine');
+const { ScenarioWorkflowRunner } = require('./scenarioWorkflowRunner');
+const { DataConsistencyEngine } = require('./dataConsistencyEngine');
+const { PerformanceOptimizationEngine } = require('./performanceOptimizationEngine');
+const { SystemHealthManager } = require('./systemHealthManager');
+const { ReportingEngine } = require('./reportingEngine');
 
 /**
  * High-level orchestration pipeline for ingesting security events:
@@ -198,5 +206,13 @@ module.exports = {
   ContinuousLearningEngine,
   ProactiveRecommendationEngine,
   DataQualityEngine,
+  LifecycleOrchestrator,
+  DecisionOrchestrationEngine,
+  UnifiedDashboardEngine,
+  ScenarioWorkflowRunner,
+  DataConsistencyEngine,
+  PerformanceOptimizationEngine,
+  SystemHealthManager,
+  ReportingEngine,
   processEventPipeline
 };
