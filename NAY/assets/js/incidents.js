@@ -101,14 +101,16 @@ window.NAY = window.NAY || {};
     if (emptyEl) emptyEl.style.display = 'none';
 
     tbody.innerHTML = filtered.map(function (inc) {
+      var mitreTag = inc.mitreTactic ? '<div style="font-size:0.72rem;color:var(--cyan);margin-top:2px">' + escHtml(inc.mitreTactic) + '</div>' : '';
       return '<tr>' +
         '<td><span class="text-mono" style="font-size:0.75rem;color:var(--text-muted)">#' + inc.id.slice(-6).toUpperCase() + '</span></td>' +
-        '<td><div style="font-weight:600;font-size:0.875rem">' + escHtml(inc.title) + '</div><div style="font-size:0.75rem;color:var(--text-muted);margin-top:2px">' + escHtml(inc.category) + '</div></td>' +
+        '<td><div style="font-weight:600;font-size:0.875rem">' + escHtml(inc.title) + '</div><div style="font-size:0.75rem;color:var(--text-muted);margin-top:2px">' + escHtml(inc.category) + '</div>' + mitreTag + '</td>' +
         '<td><span class="badge ' + sevClass(inc.severity) + '">' + inc.severity + '</span></td>' +
         '<td><span style="font-size:0.82rem;color:' + statusColor(inc.status) + ';font-weight:600;text-transform:capitalize">' + inc.status + '</span></td>' +
         '<td><span style="font-size:0.82rem">' + escHtml(inc.assignee || '—') + '</span></td>' +
         '<td><span style="font-size:0.78rem;color:var(--text-muted)">' + formatDate(inc.createdAt) + '</span></td>' +
         '<td><div style="display:flex;gap:6px">' +
+        '<button class="btn btn-sm btn-primary" onclick="window.NAY.incidents.triggerContain(\'' + inc.id + '\')" title="Trigger SOAR Containment Playbook">🛡️</button>' +
         '<button class="btn btn-sm btn-secondary" onclick="window.NAY.incidents.editIncident(\'' + inc.id + '\')" title="Edit">✏️</button>' +
         '<button class="btn btn-sm btn-danger" onclick="window.NAY.incidents.deleteIncident(\'' + inc.id + '\')" title="Delete">🗑️</button>' +
         '</div></td>' +
@@ -214,6 +216,45 @@ window.NAY = window.NAY || {};
     }
   }
 
+  /* ── Automated SOAR Containment Execution ── */
+  async function triggerContain(id) {
+    var inc = getIncidents().find(function (i) { return i.id === id; });
+    if (!inc) return;
+
+    var target = inc.sourceIp || '45.142.166.72';
+    window.showToast('🛡️ Executing SOAR Playbook PB-FW01 on ' + target + '...', 'info', 2000);
+
+    try {
+      var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+        ? window.NAY.auth.authFetch
+        : fetch;
+      var res = await fetchFn('/api/soar/contain', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'block_ip', target: target, incidentId: id })
+      });
+      var data = await res.json().catch(function () { return {}; });
+      if (res.ok) {
+        inc.status = 'contained';
+        saveIncidents(getIncidents().map(function (i) { return i.id === id ? inc : i; }));
+        renderIncidents();
+        window.showToast('✅ ' + (data.message || 'Containment executed successfully'), 'success', 5000);
+        window.dispatchEvent(new CustomEvent('incidents:changed'));
+      } else {
+        var msg = data.error || ('Server returned HTTP ' + res.status);
+        if (res.status === 403) {
+          window.showToast('⛔ SOAR Forbidden: ' + msg, 'error', 5000);
+        } else if (res.status === 401) {
+          window.showToast('🔒 Authentication required: Please log in with SOC Manager privileges.', 'error', 5000);
+        } else {
+          window.showToast('SOAR action failed: ' + msg, 'error', 4000);
+        }
+      }
+    } catch (e) {
+      window.showToast('SOAR communication failed: ' + (e.message || 'Network error'), 'error', 4000);
+    }
+  }
+
   /* ── Init ── */
   function initIncidents() {
     renderIncidents();
@@ -255,5 +296,5 @@ window.NAY = window.NAY || {};
   });
 
   /* ── Public API ── */
-  window.NAY.incidents = { getIncidents: getIncidents, initIncidents: initIncidents, editIncident: editIncident, deleteIncident: deleteIncident };
+  window.NAY.incidents = { getIncidents: getIncidents, initIncidents: initIncidents, editIncident: editIncident, deleteIncident: deleteIncident, triggerContain: triggerContain };
 })();

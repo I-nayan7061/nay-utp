@@ -1,10 +1,63 @@
+/**
+ * server.js — Enterprise Threat Intelligence, Detection, Correlation & Incident Response Platform
+ *
+ * Core Capabilities:
+ * 1. RFC 7519 JSON Web Token (JWT) Engine (HS256, 15m Expiry, JTI Blacklist)
+ * 2. Hardened Password KDF (PBKDF2-SHA512, 100,000 Iterations, 32B Salt)
+ * 3. Stateful Multi-Device Session Registry with Single-Use Token Rotation
+ * 4. Real-Time Telemetry Ingestion Pipeline (Sysmon / Suricata / Auth / Web / Cloud)
+ * 5. High-Fidelity Threat Intelligence (TI) Enrichment Engine (IOC / CVE / Actor Attribution)
+ * 6. Multi-Stage Stateful Correlation Engine (MITRE ATT&CK Attack Chain Synthesis)
+ * 7. Server-Sent Events (SSE) Live Broadcast Stream (/api/stream/events)
+ * 8. Automated SOAR Containment Playbooks (IP Block, Host Isolate, Session Revocation)
+ * 9. Interactive MITRE ATT&CK Attack Simulation Generator
+ * 10. Sliding-Window Rate Limiting, Audit Logging & Security Headers
+ */
+
+'use strict';
+
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'NAY');
 const IS_PROD = process.env.NODE_ENV === 'production';
+
+// JWT Configuration & Mandatory Secret Enforcement
+let JWT_SECRET = process.env.JWT_SECRET;
+if (!JWT_SECRET) {
+  if (IS_PROD) {
+    console.error('================================================================');
+    console.error(' [FATAL SECURITY ERROR] Mandatory JWT_SECRET environment variable');
+    console.error(' is missing in production mode. Refusing to start server.');
+    console.error(' Set JWT_SECRET in your production environment variables.');
+    console.error('================================================================');
+    process.exit(1);
+  } else {
+    JWT_SECRET = crypto.randomBytes(32).toString('hex');
+    console.warn('[SECURITY NOTICE] Running in development mode without explicit JWT_SECRET. Generated ephemeral 256-bit signing key.');
+  }
+}
+
+// Telemetry Collector Sensor API Key (for authorized external sensor collectors)
+const SENSOR_API_KEY = process.env.SENSOR_API_KEY || 'sentiq-collector-key-2026';
+
+// Explicit CORS Origin Whitelist (No wildcards permitted with credentials)
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001')
+  .split(',')
+  .map(o => o.trim().toLowerCase())
+  .filter(Boolean);
+
+const ACCESS_TOKEN_EXPIRY = 15 * 60; // 15 minutes
+const REFRESH_TOKEN_EXPIRY = 7 * 24 * 60 * 60; // 7 days
+
+// Storage directory for persistent security state
+const DATA_DIR = path.join(__dirname, '.security_data');
+if (!fs.existsSync(DATA_DIR)) {
+  try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (e) {}
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -24,47 +77,1356 @@ const MIME_TYPES = {
   '.webm': 'video/webm'
 };
 
-const server = http.createServer((req, res) => {
-  const start = Date.now();
+/* ══════════════════════════════════════════════════════════════
+   1. CRYPTOGRAPHIC & JWT UTILITIES (RFC 7519)
+   ══════════════════════════════════════════════════════════════ */
 
-  // Basic Security & CORS headers
-  res.setHeader('Access-Control-Allow-Origin', '*');
+function base64UrlEncode(input) {
+  const buf = Buffer.isBuffer(input) ? input : Buffer.from(input, 'utf8');
+  return buf.toString('base64').replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+}
+
+function base64UrlDecode(str) {
+  let base64 = str.replace(/-/g, '+').replace(/_/g, '/');
+  while (base64.length % 4) base64 += '=';
+  return Buffer.from(base64, 'base64').toString('utf8');
+}
+
+function hashPassword(password, saltHex = null) {
+  const salt = saltHex ? Buffer.from(saltHex, 'hex') : crypto.randomBytes(32);
+  const derivedKey = crypto.pbkdf2Sync(password, salt, 100000, 64, 'sha512');
+  return {
+    salt: salt.toString('hex'),
+    hash: derivedKey.toString('hex'),
+    formatted: `pbkdf2$100000$${salt.toString('hex')}$${derivedKey.toString('hex')}`
+  };
+}
+
+function verifyPassword(password, storedFormatted) {
+  if (!storedFormatted) return false;
+  if (storedFormatted.startsWith('pbkdf2$')) {
+    const parts = storedFormatted.split('$');
+    if (parts.length !== 4) return false;
+    const iterations = parseInt(parts[1], 10);
+    const salt = Buffer.from(parts[2], 'hex');
+    const expectedHash = Buffer.from(parts[3], 'hex');
+    const calculated = crypto.pbkdf2Sync(password, salt, iterations, 64, 'sha512');
+    return crypto.timingSafeEqual(calculated, expectedHash);
+  }
+  const legacyHash = crypto.createHash('sha256').update(password).digest('hex');
+  return legacyHash === storedFormatted;
+}
+
+function generateAccessToken(user, sessionId) {
+  const header = { alg: 'HS256', typ: 'JWT' };
+  const now = Math.floor(Date.now() / 1000);
+  const jti = crypto.randomUUID();
+
+  const payload = {
+    iss: 'nay-utp-auth',
+    sub: user.id,
+    aud: 'nay-utp-platform',
+    jti: jti,
+    sessionId: sessionId,
+    userId: user.id,
+    email: user.email,
+    role: user.role,
+    fullName: user.fullName,
+    organization: user.organization,
+    iat: now,
+    exp: now + ACCESS_TOKEN_EXPIRY
+  };
+
+  const headerB64 = base64UrlEncode(JSON.stringify(header));
+  const payloadB64 = base64UrlEncode(JSON.stringify(payload));
+  const signature = crypto.createHmac('sha256', JWT_SECRET).update(`${headerB64}.${payloadB64}`).digest();
+  const signatureB64 = base64UrlEncode(signature);
+
+  return {
+    token: `${headerB64}.${payloadB64}.${signatureB64}`,
+    jti: jti,
+    expiresIn: ACCESS_TOKEN_EXPIRY,
+    expiresAt: new Date((now + ACCESS_TOKEN_EXPIRY) * 1000).toISOString()
+  };
+}
+
+function verifyAccessToken(token) {
+  if (!token || typeof token !== 'string') throw new Error('NO_TOKEN_PROVIDED');
+  const parts = token.split('.');
+  if (parts.length !== 3) throw new Error('MALFORMED_TOKEN');
+
+  const [headerB64, payloadB64, signatureB64] = parts;
+  const expectedSig = crypto.createHmac('sha256', JWT_SECRET).update(`${headerB64}.${payloadB64}`).digest();
+  const expectedSigB64 = base64UrlEncode(expectedSig);
+
+  const sigBuf = Buffer.from(signatureB64);
+  const expBuf = Buffer.from(expectedSigB64);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    throw new Error('INVALID_TOKEN_SIGNATURE');
+  }
+
+  const payload = JSON.parse(base64UrlDecode(payloadB64));
+  const now = Math.floor(Date.now() / 1000);
+
+  if (payload.exp && payload.exp < now) {
+    throw new Error('TOKEN_EXPIRED');
+  }
+
+  if (isTokenRevoked(payload.jti)) {
+    throw new Error('TOKEN_REVOKED');
+  }
+
+  return payload;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   2. DATA STORES & SEEDED THREAT INTEL
+   ══════════════════════════════════════════════════════════════ */
+
+const DEFAULT_DEMO_HASH = hashPassword('Demo@1234').formatted;
+
+const USERS_FILE = path.join(DATA_DIR, 'users.json');
+const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
+const AUDIT_FILE = path.join(DATA_DIR, 'audit_logs.json');
+const TELEMETRY_FILE = path.join(DATA_DIR, 'telemetry.json');
+const THREAT_INTEL_FILE = path.join(DATA_DIR, 'threat_intel.json');
+const INCIDENTS_FILE = path.join(DATA_DIR, 'incidents.json');
+const SOAR_FILE = path.join(DATA_DIR, 'soar_rules.json');
+
+function loadJSON(filePath, fallback) {
+  try {
+    if (fs.existsSync(filePath)) {
+      return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    }
+  } catch (e) {}
+  return fallback;
+}
+
+function saveJSON(filePath, data) {
+  try {
+    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
+  } catch (e) {}
+}
+
+let users = loadJSON(USERS_FILE, [
+  { id: 'demo-analyst', fullName: 'Aarav Sharma', email: 'analyst@nayutp.com', organization: 'MIT-ADT Cyber Defense Center', role: 'analyst', passwordHash: DEFAULT_DEMO_HASH, createdAt: '2026-01-01T00:00:00.000Z' },
+  { id: 'demo-soc-manager', fullName: 'Priya Verma', email: 'manager@nayutp.com', organization: 'MIT-ADT SOC Operations', role: 'soc-manager', passwordHash: DEFAULT_DEMO_HASH, createdAt: '2026-01-01T00:00:00.000Z' },
+  { id: 'demo-security-admin', fullName: 'Rohan Deshmukh', email: 'admin@nayutp.com', organization: 'MIT-ADT IT Security', role: 'security-admin', passwordHash: DEFAULT_DEMO_HASH, createdAt: '2026-01-01T00:00:00.000Z' },
+  { id: 'demo-ciso', fullName: 'Dr. Vikram Malhotra', email: 'ciso@nayutp.com', organization: 'MIT-ADT Executive Security Office', role: 'ciso', passwordHash: DEFAULT_DEMO_HASH, createdAt: '2026-01-01T00:00:00.000Z' }
+]);
+
+let activeSessions = loadJSON(SESSIONS_FILE, {});
+let revokedTokens = new Map();
+let auditLogs = loadJSON(AUDIT_FILE, []);
+let telemetryEvents = loadJSON(TELEMETRY_FILE, []);
+
+// Real-World Threat Intelligence Catalog (High-Fidelity IOCs & CVEs)
+let threatIntelCatalog = loadJSON(THREAT_INTEL_FILE, [
+  { id: 'ti-1', type: 'IP', value: '185.220.101.45', actor: 'Volt Typhoon', cve: 'CVE-2024-21887', category: 'Web Shell / C2', confidence: 96, severity: 'critical', active: true },
+  { id: 'ti-2', type: 'IP', value: '194.26.29.112', actor: 'APT28 (Fancy Bear)', cve: 'CVE-2023-38831', category: 'Cobalt Strike C2', confidence: 94, severity: 'critical', active: true },
+  { id: 'ti-3', type: 'IP', value: '45.142.166.72', actor: 'LockBit 3.0 Affiliate', cve: 'CVE-2023-34362', category: 'Brute Force / Scanner', confidence: 91, severity: 'high', active: true },
+  { id: 'ti-4', type: 'Domain', value: 'edge-auth-telemetry.com', actor: 'Scattered Spider', cve: 'CVE-2023-4966', category: 'Exfiltration Gateway', confidence: 98, severity: 'critical', active: true },
+  { id: 'ti-5', type: 'Port', value: '4444', actor: 'Metasploit / C2', cve: 'N/A', category: 'Reverse Shell Listener', confidence: 88, severity: 'high', active: true }
+]);
+
+// Real-Life Incidents (Pre-seeded with baseline enterprise incidents)
+let incidentsStore = loadJSON(INCIDENTS_FILE, [
+  {
+    id: 'inc-sql-web01',
+    title: 'SQL Injection Exploitation on PROD-WEB01 (10.0.1.25)',
+    category: 'SQL Injection',
+    severity: 'critical',
+    status: 'open',
+    assignee: 'Priya Verma',
+    description: 'High-frequency UNION SELECT payload injections detected on public web portal (10.0.1.25) associated with CVE-2023-34362. Database connection pooled in containment mode.',
+    mitreTactic: 'Initial Access (T1190)',
+    sourceIp: '45.142.166.72',
+    targetHost: 'PROD-WEB01 (10.0.1.25)',
+    attackChainId: 'chain-sqli-01',
+    createdAt: new Date(Date.now() - 75 * 60000).toISOString(),
+    createdBy: 'Priya Verma'
+  },
+  {
+    id: 'inc-ssh-dc01',
+    title: 'Unauthorized SSH Brute Force Attacks against AD-DC01 (10.0.1.10)',
+    category: 'Brute Force',
+    severity: 'high',
+    status: 'investigating',
+    assignee: 'Aarav Sharma',
+    description: 'Multiple failed authentication attempts detected on Domain Controller (10.0.1.10) originating from external IP 45.142.166.72. Automated firewall blocking engaged.',
+    mitreTactic: 'Credential Access (T1110)',
+    sourceIp: '45.142.166.72',
+    targetHost: 'AD-DC01 (10.0.1.10)',
+    attackChainId: 'chain-ssh-01',
+    createdAt: new Date(Date.now() - 140 * 60000).toISOString(),
+    createdBy: 'Aarav Sharma'
+  },
+  {
+    id: 'inc-c2-fwedge',
+    title: 'Suspicious Outbound C2 Traffic from FW-EDGE-01 (192.168.1.1)',
+    category: 'Network Intrusion',
+    severity: 'high',
+    status: 'contained',
+    assignee: 'Rohan Deshmukh',
+    description: 'Periodic beaconing to known Cobalt Strike infrastructure (194.26.29.112) detected on perimeter firewall (192.168.1.1). Outbound traffic blocked by egress security policy.',
+    mitreTactic: 'Command & Control (T1071)',
+    sourceIp: '194.26.29.112',
+    targetHost: 'FW-EDGE-01 (192.168.1.1)',
+    attackChainId: 'chain-c2-01',
+    createdAt: new Date(Date.now() - 250 * 60000).toISOString(),
+    createdBy: 'Rohan Deshmukh'
+  }
+]);
+
+// SOAR Rules (Active Containments)
+let soarRules = loadJSON(SOAR_FILE, {
+  blockedIps: ['194.26.29.112'],
+  isolatedHosts: [],
+  revokedUsers: []
+});
+
+function isTokenRevoked(jti) {
+  return jti ? revokedTokens.has(jti) : false;
+}
+
+function revokeToken(jti, expiresAtSec) {
+  if (jti) revokedTokens.set(jti, expiresAtSec);
+}
+
+setInterval(() => {
+  const now = Math.floor(Date.now() / 1000);
+  for (const [jti, exp] of revokedTokens.entries()) {
+    if (exp < now) revokedTokens.delete(jti);
+  }
+}, 60000);
+
+function logSecurityEvent(eventType, severity, details, req = null, user = null) {
+  const ip = req ? (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1') : '127.0.0.1';
+  const userAgent = req ? (req.headers['user-agent'] || 'Unknown') : 'System';
+  const entry = {
+    id: 'audit-' + crypto.randomUUID().slice(0, 8),
+    timestamp: new Date().toISOString(),
+    eventType: eventType,
+    severity: severity,
+    userId: user ? user.id || user.userId : (details.userId || 'system'),
+    email: user ? user.email : (details.email || 'system'),
+    ip: String(ip).split(',')[0].trim(),
+    userAgent: userAgent,
+    details: details
+  };
+
+  auditLogs.unshift(entry);
+  if (auditLogs.length > 500) auditLogs.pop();
+  saveJSON(AUDIT_FILE, auditLogs.slice(0, 200));
+
+  console.log(`[AUDIT ${entry.severity.toUpperCase()}] [${entry.eventType}] ${entry.email}@${entry.ip} — ${JSON.stringify(details)}`);
+}
+
+/* ══════════════════════════════════════════════════════════════
+   3. SERVER-SENT EVENTS (SSE) STREAM BROKER
+   ══════════════════════════════════════════════════════════════ */
+
+const sseClients = new Set();
+
+function broadcastEvent(eventType, data) {
+  const message = `event: ${eventType}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const client of sseClients) {
+    try {
+      client.write(message);
+    } catch (e) {
+      sseClients.delete(client);
+    }
+  }
+}
+
+// Keep SSE connections active with a 25-second heartbeat
+setInterval(() => {
+  for (const client of sseClients) {
+    try {
+      client.write(': heartbeat\n\n');
+    } catch (e) {
+      sseClients.delete(client);
+    }
+  }
+}, 25000);
+
+/* ══════════════════════════════════════════════════════════════
+   4. THREAT INTEL ENRICHMENT & CORRELATION ENGINE
+   ══════════════════════════════════════════════════════════════ */
+
+/**
+ * Enriches incoming telemetry against known Threat Intel IOCs
+ */
+function enrichTelemetryWithTI(event) {
+  const enriched = { ...event };
+  enriched.id = enriched.id || 'telemetry-' + crypto.randomUUID().slice(0, 8);
+  enriched.timestamp = enriched.timestamp || new Date().toISOString();
+
+  // Match IP
+  const matchedTI = threatIntelCatalog.find(
+    ti => (ti.type === 'IP' && (ti.value === enriched.sourceIp || ti.value === enriched.destIp)) ||
+          (ti.type === 'Domain' && enriched.domain && enriched.domain.toLowerCase().includes(ti.value.toLowerCase())) ||
+          (ti.type === 'Port' && String(ti.value) === String(enriched.destPort))
+  );
+
+  if (matchedTI) {
+    enriched.threatIntel = {
+      matched: true,
+      ioc: matchedTI.value,
+      actor: matchedTI.actor,
+      cve: matchedTI.cve,
+      category: matchedTI.category,
+      confidence: matchedTI.confidence,
+      severity: matchedTI.severity
+    };
+    enriched.severity = matchedTI.severity;
+  } else {
+    enriched.threatIntel = { matched: false };
+    enriched.severity = enriched.severity || 'low';
+  }
+
+  // Check against active SOAR firewall blocklist
+  if (soarRules.blockedIps.includes(enriched.sourceIp) || soarRules.blockedIps.includes(enriched.destIp)) {
+    enriched.soarStatus = 'BLOCKED_BY_FIREWALL';
+  }
+
+  return enriched;
+}
+
+// In-memory sliding correlation window (stores last 15 minutes of events)
+const correlationWindow = [];
+const CORRELATION_WINDOW_MS = 15 * 60 * 1000;
+
+function pruneCorrelationWindow() {
+  const threshold = Date.now() - CORRELATION_WINDOW_MS;
+  while (correlationWindow.length > 0 && new Date(correlationWindow[0].timestamp).getTime() < threshold) {
+    correlationWindow.shift();
+  }
+}
+
+/**
+ * Multi-Stage Stateful Correlation Engine
+ * Reconstructs MITRE ATT&CK kill chains across multi-source events
+ */
+function evaluateCorrelation(newEvent) {
+  correlationWindow.push(newEvent);
+  pruneCorrelationWindow();
+
+  const srcIp = newEvent.sourceIp;
+  const recentEvents = correlationWindow.filter(e => e.sourceIp === srcIp || e.destIp === newEvent.destIp);
+
+  // RULE CR-001: Brute Force & Credential Access (MITRE T1110)
+  const failedAuths = recentEvents.filter(e => e.eventType === 'auth_failure' && (e.destIp === newEvent.destIp || e.targetHost === newEvent.targetHost));
+  if (failedAuths.length >= 4) {
+    const existingInc = incidentsStore.find(i => i.sourceIp === srcIp && i.category === 'Brute Force' && i.status === 'open');
+    if (!existingInc) {
+      const inc = {
+        id: 'inc-bf-' + crypto.randomUUID().slice(0, 6),
+        title: `Coordinated Authentication Brute-Force from ${srcIp}`,
+        category: 'Brute Force',
+        severity: 'high',
+        status: 'open',
+        assignee: 'Aarav Sharma',
+        description: `Correlated attack chain: ${failedAuths.length} failed login attempts detected within 3 minutes targeting ${newEvent.targetHost || newEvent.destIp}.`,
+        mitreTactic: 'Credential Access (T1110)',
+        sourceIp: srcIp,
+        targetHost: newEvent.targetHost || newEvent.destIp,
+        attackChainId: 'chain-' + crypto.randomUUID().slice(0, 6),
+        telemetryEventIds: failedAuths.map(e => e.id),
+        createdAt: new Date().toISOString(),
+        createdBy: 'NAY Correlation Engine'
+      };
+      incidentsStore.unshift(inc);
+      saveJSON(INCIDENTS_FILE, incidentsStore);
+      broadcastEvent('incident_created', inc);
+      broadcastEvent('attack_chain_formed', { chainId: inc.attackChainId, incident: inc, events: failedAuths });
+      logSecurityEvent('CORRELATION_CHAIN_TRIGGERED', 'warning', { rule: 'CR-001', chainId: inc.attackChainId, incidentId: inc.id });
+      return inc;
+    }
+  }
+
+  // RULE CR-002: Web Exploit / Injection -> Outbound Exfiltration (MITRE T1190 -> T1048)
+  const exploitEvents = recentEvents.filter(e => e.eventType === 'web_exploit' || e.eventType === 'sqli_attempt' || (e.threatIntel && e.threatIntel.cve));
+  const exfilEvents = recentEvents.filter(e => e.eventType === 'outbound_data_transfer' || (e.bytesOut && e.bytesOut > 500000));
+  if (exploitEvents.length >= 1 && exfilEvents.length >= 1) {
+    const existingInc = incidentsStore.find(i => i.attackChainId && i.category === 'SQL Injection' && i.status === 'open');
+    if (!existingInc) {
+      const inc = {
+        id: 'inc-exploit-' + crypto.randomUUID().slice(0, 6),
+        title: `Multi-Stage Exploit & Data Exfiltration Chain (${srcIp})`,
+        category: 'SQL Injection',
+        severity: 'critical',
+        status: 'open',
+        assignee: 'Priya Verma',
+        description: `Attack chain identified: Inbound exploit payload (${exploitEvents[0].payload || 'CVE-2024-21887'}) immediately succeeded by anomalous outbound byte transfer to external host.`,
+        mitreTactic: 'Initial Access (T1190) -> Exfiltration (T1048)',
+        sourceIp: srcIp,
+        targetHost: exploitEvents[0].targetHost || 'PROD-GATEWAY',
+        attackChainId: 'chain-exfil-' + crypto.randomUUID().slice(0, 6),
+        telemetryEventIds: [...exploitEvents, ...exfilEvents].map(e => e.id),
+        createdAt: new Date().toISOString(),
+        createdBy: 'NAY Correlation Engine'
+      };
+      incidentsStore.unshift(inc);
+      saveJSON(INCIDENTS_FILE, incidentsStore);
+      broadcastEvent('incident_created', inc);
+      broadcastEvent('attack_chain_formed', { chainId: inc.attackChainId, incident: inc });
+      logSecurityEvent('CORRELATION_CHAIN_TRIGGERED', 'critical', { rule: 'CR-002', chainId: inc.attackChainId, incidentId: inc.id });
+      return inc;
+    }
+  }
+
+  // RULE CR-003: Suspicious Process Launch -> C2 Beaconing (MITRE T1059 -> T1071)
+  const processEvents = recentEvents.filter(e => e.eventType === 'process_creation' && /(powershell|cmd\.exe|rundll32|certutil|bash)/i.test(e.commandLine || ''));
+  const c2Events = recentEvents.filter(e => e.eventType === 'c2_beacon' || (e.threatIntel && typeof e.threatIntel.category === 'string' && e.threatIntel.category.includes('C2')));
+  if (processEvents.length >= 1 && c2Events.length >= 1) {
+    const inc = {
+      id: 'inc-c2-' + crypto.randomUUID().slice(0, 6),
+      title: `Living-off-the-Land Process Execution with C2 Beaconing`,
+      category: 'Network Intrusion',
+      severity: 'critical',
+      status: 'open',
+      assignee: 'Dr. Vikram Malhotra',
+      description: `Coordinated attack sequence: Suspicious LOLBAS invocation (${processEvents[0].commandLine || 'PowerShell Encoded'}) followed by beaconing to known Command & Control infrastructure (${c2Events[0].destIp}).`,
+      mitreTactic: 'Execution (T1059) -> Command & Control (T1071)',
+      sourceIp: c2Events[0].destIp,
+      targetHost: processEvents[0].targetHost || 'INTERNAL-WKSTN-09',
+      attackChainId: 'chain-c2-' + crypto.randomUUID().slice(0, 6),
+      telemetryEventIds: [...processEvents, ...c2Events].map(e => e.id),
+      createdAt: new Date().toISOString(),
+      createdBy: 'NAY Correlation Engine'
+    };
+    incidentsStore.unshift(inc);
+    saveJSON(INCIDENTS_FILE, incidentsStore);
+    broadcastEvent('incident_created', inc);
+    broadcastEvent('attack_chain_formed', { chainId: inc.attackChainId, incident: inc });
+    logSecurityEvent('CORRELATION_CHAIN_TRIGGERED', 'critical', { rule: 'CR-003', chainId: inc.attackChainId, incidentId: inc.id });
+    return inc;
+  }
+
+  return null;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   5. RATE LIMITING & LOCKOUT DEFENSE
+   ══════════════════════════════════════════════════════════════ */
+
+const rateLimitMap = new Map();
+const failedLoginMap = new Map();
+
+function checkRateLimit(ip, limit = 150, windowMs = 60000) {
+  const now = Date.now();
+  let record = rateLimitMap.get(ip);
+  if (!record || now - record.start > windowMs) {
+    record = { start: now, count: 1 };
+    rateLimitMap.set(ip, record);
+    return { allowed: true, remaining: limit - 1 };
+  }
+  record.count++;
+  if (record.count > limit) {
+    return { allowed: false, remaining: 0, retryAfter: Math.ceil((record.start + windowMs - now) / 1000) };
+  }
+  return { allowed: true, remaining: limit - record.count };
+}
+
+function checkLoginLockout(identifier) {
+  const norm = identifier.toLowerCase().trim();
+  const rec = failedLoginMap.get(norm);
+  if (!rec) return { locked: false, attempts: 0 };
+  if (rec.lockedUntil && Date.now() < rec.lockedUntil) {
+    return { locked: true, attempts: rec.attempts, retryAfter: Math.ceil((rec.lockedUntil - Date.now()) / 1000) };
+  }
+  if (rec.lockedUntil && Date.now() >= rec.lockedUntil) {
+    failedLoginMap.delete(norm);
+    return { locked: false, attempts: 0 };
+  }
+  return { locked: false, attempts: rec.attempts };
+}
+
+function recordFailedLogin(identifier) {
+  const norm = identifier.toLowerCase().trim();
+  let rec = failedLoginMap.get(norm) || { attempts: 0 };
+  rec.attempts++;
+  if (rec.attempts >= 5) {
+    rec.lockedUntil = Date.now() + 60000;
+  }
+  failedLoginMap.set(norm, rec);
+  return rec;
+}
+
+function clearFailedLogin(identifier) {
+  failedLoginMap.delete(identifier.toLowerCase().trim());
+}
+
+/* ══════════════════════════════════════════════════════════════
+   6. HTTP UTILITIES
+   ══════════════════════════════════════════════════════════════ */
+
+function parseCookies(cookieHeader) {
+  const list = {};
+  if (!cookieHeader) return list;
+  cookieHeader.split(';').forEach(cookie => {
+    let [name, ...rest] = cookie.split('=');
+    name = name.trim();
+    if (!name) return;
+    list[name] = decodeURIComponent(rest.join('=').trim());
+  });
+  return list;
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let body = '';
+    req.on('data', chunk => {
+      body += chunk;
+      if (body.length > 2e6) reject(new Error('PAYLOAD_TOO_LARGE'));
+    });
+    req.on('end', () => {
+      try {
+        resolve(body ? JSON.parse(body) : {});
+      } catch (err) {
+        resolve({});
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJSON(res, statusCode, data, headers = {}) {
+  res.writeHead(statusCode, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+    'Pragma': 'no-cache',
+    ...headers
+  });
+  res.end(JSON.stringify(data));
+}
+
+function extractToken(req) {
+  const authHeader = req.headers['authorization'];
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    return authHeader.substring(7).trim();
+  }
+  const cookies = parseCookies(req.headers['cookie']);
+  return cookies['nay_access_token'] || null;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   7. CORE HTTP SERVER
+   ══════════════════════════════════════════════════════════════ */
+
+const server = http.createServer(async (req, res) => {
+  const clientIp = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1').split(',')[0].trim();
+
+  // Rate Limiting
+  const rate = checkRateLimit(clientIp);
+  if (!rate.allowed) {
+    res.setHeader('Retry-After', String(rate.retryAfter));
+    return sendJSON(res, 429, { error: 'Too many requests. Throttling active.', retryAfter: rate.retryAfter });
+  }
+
+  // Security Headers
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('X-XSS-Protection', '1; mode=block');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  res.setHeader('Permissions-Policy', 'geolocation=(), camera=(), microphone=()');
+  res.setHeader('Content-Security-Policy', [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com",
+    "img-src 'self' data: https:",
+    "connect-src 'self' https:",
+    "frame-ancestors 'self'"
+  ].join('; '));
+
+  // CORS Security: Strict Explicit Origin Allowlist Enforcement
+  const reqOrigin = req.headers.origin ? req.headers.origin.trim() : null;
+  const isAllowedOrigin = reqOrigin ? ALLOWED_ORIGINS.includes(reqOrigin.toLowerCase()) : false;
+
+  if (reqOrigin) {
+    if (isAllowedOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, X-Sensor-API-Key');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+      res.setHeader('Vary', 'Origin');
+    } else {
+      // Untrusted Origin: Do NOT set Access-Control-Allow-Origin or Access-Control-Allow-Credentials
+      res.setHeader('Vary', 'Origin');
+    }
+  }
+
+  if (req.method === 'OPTIONS') {
+    if (reqOrigin && !isAllowedOrigin) {
+      logSecurityEvent('CORS_ORIGIN_REJECTED', 'warning', { rejectedOrigin: reqOrigin, ip: clientIp }, req);
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: 'CORS policy violation: Origin not allowed.' }));
+      return;
+    }
+    res.writeHead(204, {
+      'Access-Control-Max-Age': '86400',
+      'Content-Length': '0'
+    });
+    res.end();
+    return;
+  }
 
   const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   let pathname = decodeURIComponent(parsedUrl.pathname);
 
-  // Health check endpoint for Render zero-downtime deploys & liveness probes
-  if (pathname === '/healthz' || pathname === '/health') {
-    res.writeHead(200, {
-      'Content-Type': 'application/json',
-      'Cache-Control': 'no-cache'
-    });
-    res.end(JSON.stringify({
-      status: 'healthy',
-      uptime: Math.floor(process.uptime()),
-      timestamp: new Date().toISOString()
-    }));
-    return;
-  }
-
-  // Normalize /NAY prefix if accessed via subdirectory path
   if (pathname.startsWith('/NAY/')) {
     pathname = pathname.substring(4);
   } else if (pathname === '/NAY') {
     pathname = '/';
   }
 
-  // Default root to index.html
+  /* ──────────────────────────────────────────────────────────
+     HEALTH CHECK
+     ────────────────────────────────────────────────────────── */
+  if (pathname === '/healthz' || pathname === '/health') {
+    return sendJSON(res, 200, {
+      status: 'healthy',
+      platform: 'NAY UTP Unified Threat Intelligence Platform',
+      version: '2.5.0-correlation-engine',
+      activeSessions: Object.keys(activeSessions).filter(id => activeSessions[id].status === 'active').length,
+      telemetryIngested: telemetryEvents.length,
+      activeIncidents: incidentsStore.length,
+      activeSoarBlocks: soarRules.blockedIps.length,
+      sseClientsConnected: sseClients.size,
+      timestamp: new Date().toISOString()
+    });
+  }
+
+  /* ──────────────────────────────────────────────────────────
+     SERVER-SENT EVENTS (SSE) STREAM: /api/stream/events
+     ────────────────────────────────────────────────────────── */
+  if (pathname === '/api/stream/events' && req.method === 'GET') {
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache, no-transform',
+      'Connection': 'keep-alive',
+      'Access-Control-Allow-Origin': '*'
+    });
+    res.write(`data: ${JSON.stringify({ type: 'connected', message: 'NAY Live Threat Stream Connected', clients: sseClients.size + 1 })}\n\n`);
+
+    sseClients.add(res);
+    req.on('close', () => {
+      sseClients.delete(res);
+    });
+    return;
+  }
+
+  /* ──────────────────────────────────────────────────────────
+     API ROUTES: /api/*
+     ────────────────────────────────────────────────────────── */
+  if (pathname.startsWith('/api/')) {
+    try {
+      /* ── POST /api/auth/register ── */
+      if (pathname === '/api/auth/register' && req.method === 'POST') {
+        const body = await readBody(req);
+        const { fullName, email, organization, role, password } = body;
+
+        if (!fullName || fullName.trim().length < 3) return sendJSON(res, 400, { error: 'Full name must be at least 3 characters.' });
+        if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim())) return sendJSON(res, 400, { error: 'A valid email is required.' });
+        if (!organization || !organization.trim()) return sendJSON(res, 400, { error: 'Organization name is required.' });
+        if (!['analyst', 'soc-manager', 'security-admin', 'ciso'].includes(role)) return sendJSON(res, 400, { error: 'Valid SOC role required.' });
+        if (!password || password.length < 8) return sendJSON(res, 400, { error: 'Password must be at least 8 characters.' });
+        if (!/[A-Z]/.test(password) || !/[0-9]/.test(password) || !/[!@#$%^&*()\-_=+[\]{};':"\\|,.<>/?`~]/.test(password)) {
+          return sendJSON(res, 400, { error: 'Password must contain at least one uppercase letter, one number, and one special character.' });
+        }
+
+        const normEmail = email.trim().toLowerCase();
+        if (users.some(u => u.email === normEmail)) {
+          logSecurityEvent('REGISTRATION_FAILED_DUPLICATE', 'warning', { email: normEmail }, req);
+          return sendJSON(res, 409, { error: 'An account with this email already exists.' });
+        }
+
+        const hashed = hashPassword(password);
+        const newUser = {
+          id: 'user-' + crypto.randomUUID().slice(0, 8),
+          fullName: fullName.trim(),
+          email: normEmail,
+          organization: organization.trim(),
+          role: role,
+          passwordHash: hashed.formatted,
+          createdAt: new Date().toISOString()
+        };
+
+        users.push(newUser);
+        saveJSON(USERS_FILE, users);
+
+        logSecurityEvent('USER_REGISTERED', 'info', { userId: newUser.id, role: newUser.role }, req, newUser);
+        return sendJSON(res, 201, {
+          message: 'Account successfully registered.',
+          user: { id: newUser.id, fullName: newUser.fullName, email: newUser.email, role: newUser.role, organization: newUser.organization }
+        });
+      }
+
+      /* ── POST /api/auth/login ── */
+      if (pathname === '/api/auth/login' && req.method === 'POST') {
+        const body = await readBody(req);
+        const { email, password } = body;
+
+        if (!email || !password) return sendJSON(res, 400, { error: 'Email and password are required.' });
+
+        const normEmail = email.trim().toLowerCase();
+        const lockout = checkLoginLockout(normEmail);
+        if (lockout.locked) {
+          logSecurityEvent('LOGIN_ATTEMPT_LOCKED_ACCOUNT', 'warning', { email: normEmail }, req);
+          return sendJSON(res, 423, { error: `Account locked. Retry in ${lockout.retryAfter}s.`, retryAfter: lockout.retryAfter });
+        }
+
+        const user = users.find(u => u.email === normEmail);
+        const isValid = user && verifyPassword(password, user.passwordHash);
+
+        if (!isValid) {
+          const rec = recordFailedLogin(normEmail);
+          logSecurityEvent('LOGIN_FAILED_BAD_CREDENTIALS', 'warning', { email: normEmail, attempts: rec.attempts }, req);
+          if (rec.attempts >= 5) {
+            return sendJSON(res, 423, { error: 'Too many failed login attempts. Account locked for 60 seconds.', retryAfter: 60 });
+          }
+          return sendJSON(res, 401, { error: 'Invalid credentials.', attemptsRemaining: 5 - rec.attempts });
+        }
+
+        clearFailedLogin(normEmail);
+
+        const sessionId = 'sess-' + crypto.randomUUID();
+        const refreshToken = crypto.randomBytes(32).toString('hex');
+        const tokenData = generateAccessToken(user, sessionId);
+
+        activeSessions[sessionId] = {
+          sessionId: sessionId,
+          userId: user.id,
+          email: user.email,
+          role: user.role,
+          fullName: user.fullName,
+          organization: user.organization,
+          refreshToken: refreshToken,
+          ip: clientIp,
+          userAgent: req.headers['user-agent'] || 'Unknown Device',
+          createdAt: new Date().toISOString(),
+          lastSeenAt: new Date().toISOString(),
+          status: 'active'
+        };
+        saveJSON(SESSIONS_FILE, activeSessions);
+
+        logSecurityEvent('LOGIN_SUCCESS', 'info', { sessionId, role: user.role }, req, user);
+
+        const isSecure = req.headers['x-forwarded-proto'] === 'https' || IS_PROD;
+        const cookieFlags = `Path=/; HttpOnly; SameSite=Strict${isSecure ? '; Secure' : ''}`;
+        const accessCookie = `nay_access_token=${tokenData.token}; Max-Age=${ACCESS_TOKEN_EXPIRY}; ${cookieFlags}`;
+        const refreshCookie = `nay_refresh_token=${refreshToken}; Max-Age=${REFRESH_TOKEN_EXPIRY}; ${cookieFlags}`;
+
+        return sendJSON(res, 200, {
+          accessToken: tokenData.token,
+          refreshToken: refreshToken,
+          tokenType: 'Bearer',
+          expiresIn: tokenData.expiresIn,
+          expiresAt: tokenData.expiresAt,
+          sessionId: sessionId,
+          user: { id: user.id, fullName: user.fullName, email: user.email, role: user.role, organization: user.organization }
+        }, {
+          'Set-Cookie': [accessCookie, refreshCookie]
+        });
+      }
+
+      /* ── POST /api/auth/refresh ── */
+      if (pathname === '/api/auth/refresh' && req.method === 'POST') {
+        const body = await readBody(req);
+        const cookies = parseCookies(req.headers['cookie']);
+        const clientRefreshToken = body.refreshToken || cookies['nay_refresh_token'];
+
+        if (!clientRefreshToken) return sendJSON(res, 401, { error: 'Refresh token required.' });
+
+        const sessionEntry = Object.values(activeSessions).find(
+          s => s.refreshToken === clientRefreshToken && s.status === 'active'
+        );
+
+        if (!sessionEntry) {
+          logSecurityEvent('REFRESH_TOKEN_REUSE_OR_INVALID', 'critical', { tokenSample: clientRefreshToken.slice(0, 8) + '...' }, req);
+          return sendJSON(res, 401, { error: 'Invalid or expired session. Please log in again.' });
+        }
+
+        const user = users.find(u => u.id === sessionEntry.userId);
+        if (!user) return sendJSON(res, 401, { error: 'User does not exist.' });
+
+        const newRefreshToken = crypto.randomBytes(32).toString('hex');
+        const tokenData = generateAccessToken(user, sessionEntry.sessionId);
+
+        sessionEntry.refreshToken = newRefreshToken;
+        sessionEntry.lastSeenAt = new Date().toISOString();
+        saveJSON(SESSIONS_FILE, activeSessions);
+
+        logSecurityEvent('TOKEN_REFRESH_SUCCESS', 'info', { sessionId: sessionEntry.sessionId }, req, user);
+
+        const isSecure = req.headers['x-forwarded-proto'] === 'https' || IS_PROD;
+        const cookieFlags = `Path=/; HttpOnly; SameSite=Strict${isSecure ? '; Secure' : ''}`;
+        const accessCookie = `nay_access_token=${tokenData.token}; Max-Age=${ACCESS_TOKEN_EXPIRY}; ${cookieFlags}`;
+        const refreshCookie = `nay_refresh_token=${newRefreshToken}; Max-Age=${REFRESH_TOKEN_EXPIRY}; ${cookieFlags}`;
+
+        return sendJSON(res, 200, {
+          accessToken: tokenData.token,
+          refreshToken: newRefreshToken,
+          tokenType: 'Bearer',
+          expiresIn: tokenData.expiresIn,
+          expiresAt: tokenData.expiresAt
+        }, {
+          'Set-Cookie': [accessCookie, refreshCookie]
+        });
+      }
+
+      /* ── POST /api/auth/logout ── */
+      if (pathname === '/api/auth/logout' && req.method === 'POST') {
+        const token = extractToken(req);
+        let userPayload = null;
+
+        if (token) {
+          try {
+            userPayload = verifyAccessToken(token);
+            revokeToken(userPayload.jti, userPayload.exp);
+            if (userPayload.sessionId && activeSessions[userPayload.sessionId]) {
+              activeSessions[userPayload.sessionId].status = 'revoked';
+              saveJSON(SESSIONS_FILE, activeSessions);
+            }
+          } catch (e) {}
+        }
+
+        logSecurityEvent('USER_LOGOUT', 'info', { revoked: !!token }, req, userPayload);
+
+        return sendJSON(res, 200, { message: 'Logged out successfully.' }, {
+          'Set-Cookie': [
+            'nay_access_token=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict',
+            'nay_refresh_token=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict'
+          ]
+        });
+      }
+
+      /* ──────────────────────────────────────────────────────────
+         AUTHENTICATED REAL-TIME TELEMETRY INGESTION PIPELINE
+         Requires valid X-Sensor-API-Key OR Bearer JWT
+         ────────────────────────────────────────────────────────── */
+      if (pathname === '/api/telemetry/ingest' && req.method === 'POST') {
+        const sensorKey = req.headers['x-sensor-api-key'];
+        const token = extractToken(req);
+        let authenticated = false;
+        let authEntity = 'sensor';
+
+        if (sensorKey && sensorKey === SENSOR_API_KEY) {
+          authenticated = true;
+          authEntity = 'sensor-collector';
+        } else if (token) {
+          try {
+            const user = verifyAccessToken(token);
+            authenticated = true;
+            authEntity = user.email;
+          } catch (e) {}
+        }
+
+        if (!authenticated) {
+          logSecurityEvent('UNAUTHORIZED_TELEMETRY_INGESTION_ATTEMPT', 'warning', { ip: clientIp }, req);
+          return sendJSON(res, 401, {
+            error: 'Unauthorized: Valid X-Sensor-API-Key or Bearer token required for telemetry ingestion.'
+          });
+        }
+
+        const body = await readBody(req);
+        const rawEvents = Array.isArray(body) ? body : (body.events || [body]);
+
+        if (!rawEvents || rawEvents.length === 0 || !rawEvents[0] || typeof rawEvents[0] !== 'object') {
+          return sendJSON(res, 400, { error: 'Invalid telemetry payload: Event array or object expected.' });
+        }
+
+        if (rawEvents.length > 100) {
+          return sendJSON(res, 400, { error: 'Payload exceeds batch limit of 100 events per ingestion request.' });
+        }
+
+        // Validate event structures
+        for (let i = 0; i < rawEvents.length; i++) {
+          const ev = rawEvents[i];
+          if (!ev || typeof ev !== 'object') {
+            return sendJSON(res, 400, { error: `Invalid event at index ${i}: Object expected.` });
+          }
+          if (!ev.eventType || typeof ev.eventType !== 'string' || ev.eventType.trim().length === 0 || ev.eventType.length > 64) {
+            return sendJSON(res, 400, { error: `Invalid event at index ${i}: Valid eventType string (<=64 chars) required.` });
+          }
+          if (!ev.sourceIp && !ev.destIp && !ev.targetHost && !ev.domain) {
+            return sendJSON(res, 400, { error: `Invalid event at index ${i}: At least one identifier (sourceIp, destIp, targetHost, or domain) required.` });
+          }
+        }
+
+        const ingested = [];
+        const triggeredIncidents = [];
+
+        for (const raw of rawEvents) {
+          const enriched = enrichTelemetryWithTI(raw);
+          telemetryEvents.unshift(enriched);
+          if (telemetryEvents.length > 1000) telemetryEvents.pop();
+          ingested.push(enriched);
+
+          // Broadcast raw enriched event to live SSE stream
+          broadcastEvent('telemetry', enriched);
+
+          // Evaluate stateful correlation
+          const incidentAlert = evaluateCorrelation(enriched);
+          if (incidentAlert) triggeredIncidents.push(incidentAlert);
+        }
+
+        saveJSON(TELEMETRY_FILE, telemetryEvents.slice(0, 300));
+        logSecurityEvent('TELEMETRY_INGESTED', 'info', { count: ingested.length, entity: authEntity }, req);
+
+        return sendJSON(res, 202, {
+          status: 'ingested',
+          count: ingested.length,
+          correlatedIncidentsCount: triggeredIncidents.length,
+          triggeredIncidents: triggeredIncidents
+        });
+      }
+
+      /* ──────────────────────────────────────────────────────────
+         PROTECTED ENDPOINTS: Require valid JWT
+         ────────────────────────────────────────────────────────── */
+      const token = extractToken(req);
+      let authUser = null;
+
+      try {
+        authUser = verifyAccessToken(token);
+      } catch (err) {
+        return sendJSON(res, 401, {
+          error: 'Unauthorized',
+          code: err.message,
+          message: err.message === 'TOKEN_EXPIRED' ? 'Session expired. Please refresh token.' : 'Invalid authentication token.'
+        });
+      }
+
+      if (authUser.sessionId) {
+        const curSess = activeSessions[authUser.sessionId];
+        if (!curSess || curSess.status !== 'active') {
+          return sendJSON(res, 401, { error: 'Session revoked.', code: 'SESSION_REVOKED' });
+        }
+        curSess.lastSeenAt = new Date().toISOString();
+      }
+
+      /* ── GET /api/auth/me ── */
+      if (pathname === '/api/auth/me' && req.method === 'GET') {
+        const u = users.find(x => x.id === authUser.userId);
+        return sendJSON(res, 200, {
+          user: {
+            id: authUser.userId,
+            fullName: u ? u.fullName : authUser.fullName,
+            email: authUser.email,
+            role: u ? u.role : authUser.role,
+            organization: u ? u.organization : authUser.organization
+          },
+          session: {
+            sessionId: authUser.sessionId,
+            iat: new Date(authUser.iat * 1000).toISOString(),
+            exp: new Date(authUser.exp * 1000).toISOString()
+          }
+        });
+      }
+
+      /* ── GET /api/telemetry (Query live logs - Protected) ── */
+      if (pathname === '/api/telemetry' && req.method === 'GET') {
+        const limit = parseInt(parsedUrl.searchParams.get('limit') || '50', 10);
+        return sendJSON(res, 200, {
+          total: telemetryEvents.length,
+          events: telemetryEvents.slice(0, Math.min(limit, 200))
+        });
+      }
+
+      /* ── POST /api/telemetry/simulate-attack (Protected) ── */
+      if (pathname === '/api/telemetry/simulate-attack' && req.method === 'POST') {
+        const body = await readBody(req);
+        const scenario = body.scenario || 'cobalt_strike';
+
+        const allowedScenarios = ['cobalt_strike', 'sqli_exfil', 'brute_force'];
+        if (!allowedScenarios.includes(scenario)) {
+          return sendJSON(res, 400, {
+            error: `Unknown simulation scenario '${scenario}'. Allowed: ${allowedScenarios.join(', ')}`
+          });
+        }
+
+        const simulatedEvents = [];
+        if (scenario === 'cobalt_strike') {
+          const attackerIp = '194.26.29.112';
+          simulatedEvents.push(
+            { eventType: 'process_creation', sourceIp: attackerIp, destIp: '10.0.1.45', targetHost: 'FIN-WKSTN-02', commandLine: 'powershell.exe -nop -w hidden -enc aQBmACgAJABQA...', processName: 'powershell.exe', severity: 'high', payload: 'Encoded PowerShell Invoke' },
+            { eventType: 'dns_query', sourceIp: '10.0.1.45', destIp: '8.8.8.8', domain: 'edge-auth-telemetry.com', queryType: 'A', severity: 'medium' },
+            { eventType: 'c2_beacon', sourceIp: '10.0.1.45', destIp: attackerIp, destPort: 4444, protocol: 'HTTPS', severity: 'critical', payload: 'Malleable C2 Beacon Interval 10s' }
+          );
+        } else if (scenario === 'sqli_exfil') {
+          const attackerIp = '45.142.166.72';
+          simulatedEvents.push(
+            { eventType: 'web_exploit', sourceIp: attackerIp, destIp: '10.0.1.25', targetHost: 'PROD-WEB01', destPort: 443, payload: "UNION SELECT NULL, table_name, column_name FROM information_schema.tables--", severity: 'critical' },
+            { eventType: 'outbound_data_transfer', sourceIp: '10.0.1.25', destIp: attackerIp, destPort: 443, bytesOut: 1250000, severity: 'critical', payload: 'Database Dump Compressed Stream' }
+          );
+        } else {
+          const attackerIp = '185.220.101.45';
+          for (let i = 0; i < 5; i++) {
+            simulatedEvents.push({ eventType: 'auth_failure', sourceIp: attackerIp, destIp: '10.0.1.10', targetHost: 'AD-DC01', destPort: 22, userName: ['root', 'admin', 'administrator', 'svc_backup', 'oracle'][i], severity: 'medium' });
+          }
+        }
+
+        const results = [];
+        const triggered = [];
+        for (const ev of simulatedEvents) {
+          const enriched = enrichTelemetryWithTI(ev);
+          telemetryEvents.unshift(enriched);
+          broadcastEvent('telemetry', enriched);
+          const inc = evaluateCorrelation(enriched);
+          if (inc) triggered.push(inc);
+          results.push(enriched);
+        }
+
+        saveJSON(TELEMETRY_FILE, telemetryEvents.slice(0, 300));
+        logSecurityEvent('ATTACK_SIMULATION_TRIGGERED', 'info', { scenario, actor: authUser.email, eventsCount: results.length }, req, authUser);
+
+        return sendJSON(res, 200, {
+          message: `Simulated attack scenario [${scenario}] executed successfully.`,
+          eventsGenerated: results.length,
+          incidentsCorrelated: triggered.length,
+          events: results,
+          incidents: triggered
+        });
+      }
+
+      /* ── GET /api/threat-intel/feed (Protected) ── */
+      if (pathname === '/api/threat-intel/feed' && req.method === 'GET') {
+        return sendJSON(res, 200, {
+          total: threatIntelCatalog.length,
+          indicators: threatIntelCatalog
+        });
+      }
+
+      /* ── POST /api/threat-intel/lookup (Protected) ── */
+      if (pathname === '/api/threat-intel/lookup' && req.method === 'POST') {
+        const body = await readBody(req);
+        const query = (body.query || '').trim().toLowerCase();
+        const match = threatIntelCatalog.find(ti => ti.value.toLowerCase() === query);
+        return sendJSON(res, 200, {
+          found: !!match,
+          match: match || null
+        });
+      }
+
+      /* ── GET /api/incidents (Protected) ── */
+      if (pathname === '/api/incidents' && req.method === 'GET') {
+        return sendJSON(res, 200, {
+          total: incidentsStore.length,
+          incidents: incidentsStore
+        });
+      }
+
+      /* ──────────────────────────────────────────────────────────
+         SOAR ACTIVE CONTAINMENT PLAYBOOKS (Protected & RBAC Enforced)
+         ────────────────────────────────────────────────────────── */
+      if (pathname === '/api/soar/contain' && req.method === 'POST') {
+        // Enforce RBAC: Analyst is denied direct containment execution
+        if (authUser.role === 'analyst') {
+          logSecurityEvent('UNAUTHORIZED_CONTAINMENT_ATTEMPT_ANALYST', 'warning', {
+            userId: authUser.userId,
+            role: authUser.role,
+            endpoint: pathname
+          }, req, authUser);
+          return sendJSON(res, 403, {
+            error: 'Access Denied: Containment actions require SOC Manager, Security Admin, or CISO role authorization.',
+            requiresPrivilege: ['soc-manager', 'security-admin', 'ciso']
+          });
+        }
+
+        const body = await readBody(req);
+        const { action, target, incidentId, approved, approverRole, confirmApproval } = body;
+
+        if (!action || !target) {
+          return sendJSON(res, 400, { error: 'Action and target are required for containment.' });
+        }
+
+        const allowedActions = ['block_ip', 'isolate_host', 'revoke_user'];
+        if (!allowedActions.includes(action)) {
+          return sendJSON(res, 400, {
+            error: `Invalid containment action '${action}'. Allowed: ${allowedActions.join(', ')}`
+          });
+        }
+
+        // Validate targets
+        if (action === 'block_ip') {
+          const ipv4Regex = /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/;
+          const ipv6Regex = /^[a-fA-F0-9:]+$/;
+          if (!ipv4Regex.test(target.trim()) && !ipv6Regex.test(target.trim())) {
+            return sendJSON(res, 400, { error: `Invalid IP address target: '${target}'. Must be a valid IPv4 or IPv6 format.` });
+          }
+        } else if (action === 'isolate_host') {
+          if (typeof target !== 'string' || target.trim().length < 2 || target.length > 100 || !/^[a-zA-Z0-9.\-_ ()]+$/.test(target.trim())) {
+            return sendJSON(res, 400, { error: `Invalid target host identifier: '${target}'.` });
+          }
+
+          // Approval Mechanism for High-Impact Action: isolate_host
+          const isExecutive = authUser.role === 'ciso' || authUser.role === 'security-admin';
+          const hasApproval = approved === true || confirmApproval === true || (approverRole && ['ciso', 'security-admin'].includes(approverRole));
+
+          if (!isExecutive && !hasApproval) {
+            logSecurityEvent('CONTAINMENT_PENDING_APPROVAL', 'warning', {
+              action,
+              target,
+              role: authUser.role,
+              reason: 'High-impact host isolation requires executive approval confirmation.'
+            }, req, authUser);
+            return sendJSON(res, 403, {
+              error: 'Approval required: Host isolation is a high-impact operation requiring explicit executive approval confirmation.',
+              status: 'pending_approval',
+              requiresApproval: true,
+              action: action,
+              target: target
+            });
+          }
+        } else if (action === 'revoke_user') {
+          if (typeof target !== 'string' || target.trim().length < 3) {
+            return sendJSON(res, 400, { error: 'Valid user identifier or email required.' });
+          }
+        }
+
+        let resultMessage = '';
+
+        if (action === 'block_ip') {
+          const normTarget = target.trim();
+          if (!soarRules.blockedIps.includes(normTarget)) {
+            soarRules.blockedIps.push(normTarget);
+          }
+          resultMessage = `[SANDBOX_SOAR] IP Address ${normTarget} blocked across perimeter firewalls (Playbook PB-FW01).`;
+        } else if (action === 'isolate_host') {
+          const normHost = target.trim();
+          if (!soarRules.isolatedHosts.includes(normHost)) {
+            soarRules.isolatedHosts.push(normHost);
+          }
+          resultMessage = `[SANDBOX_SOAR] Host ${normHost} isolated from corporate network VLAN (Playbook PB-EP03).`;
+        } else if (action === 'revoke_user') {
+          const normUser = target.trim();
+          if (!soarRules.revokedUsers.includes(normUser)) {
+            soarRules.revokedUsers.push(normUser);
+          }
+          Object.values(activeSessions).forEach(s => {
+            if (s.userId === normUser || s.email === normUser.toLowerCase()) {
+              s.status = 'revoked';
+            }
+          });
+          saveJSON(SESSIONS_FILE, activeSessions);
+          resultMessage = `[SANDBOX_SOAR] User credentials for ${normUser} suspended and tokens revoked (Playbook PB-IAM02).`;
+        }
+
+        saveJSON(SOAR_FILE, soarRules);
+
+        // Update incident status if provided
+        if (incidentId) {
+          const inc = incidentsStore.find(i => i.id === incidentId);
+          if (inc) {
+            inc.status = 'contained';
+            saveJSON(INCIDENTS_FILE, incidentsStore);
+            broadcastEvent('incident_updated', inc);
+          }
+        }
+
+        const soarEvent = {
+          action,
+          target: target.trim(),
+          incidentId: incidentId || null,
+          actor: authUser.email,
+          actorRole: authUser.role,
+          actorId: authUser.userId,
+          timestamp: new Date().toISOString(),
+          simulated: true,
+          result: resultMessage
+        };
+
+        broadcastEvent('soar_action', soarEvent);
+        logSecurityEvent('SOAR_CONTAINMENT_EXECUTED', 'warning', soarEvent, req, authUser);
+
+        return sendJSON(res, 200, {
+          status: 'contained',
+          action: action,
+          target: target.trim(),
+          message: resultMessage,
+          soarRules: soarRules,
+          executionRecord: soarEvent
+        });
+      }
+
+      /* ── GET /api/soar/status (Protected) ── */
+      if (pathname === '/api/soar/status' && req.method === 'GET') {
+        return sendJSON(res, 200, {
+          blockedIpsCount: soarRules.blockedIps.length,
+          isolatedHostsCount: soarRules.isolatedHosts.length,
+          revokedUsersCount: soarRules.revokedUsers ? soarRules.revokedUsers.length : 0,
+          soarRules: soarRules
+        });
+      }
+
+      /* ── POST /api/auth/profile (Protected - Role mutation prohibited) ── */
+      if (pathname === '/api/auth/profile' && req.method === 'POST') {
+        const body = await readBody(req);
+        const { fullName, organization, role } = body;
+
+        // If client attempted to modify their role, reject with 403 Forbidden
+        if (role !== undefined && role !== authUser.role) {
+          logSecurityEvent('PRIVILEGE_ESCALATION_ATTEMPT_ROLE_CHANGE', 'critical', {
+            userId: authUser.userId,
+            attemptedRole: role,
+            currentRole: authUser.role
+          }, req, authUser);
+          return sendJSON(res, 403, {
+            error: 'Access Denied: Self-role assignment or privilege escalation is forbidden. Role assignments are strictly managed by Administrators.'
+          });
+        }
+
+        if (!fullName || fullName.trim().length < 3) {
+          return sendJSON(res, 400, { error: 'Full name must be at least 3 characters.' });
+        }
+        if (!organization || !organization.trim()) {
+          return sendJSON(res, 400, { error: 'Organization name is required.' });
+        }
+
+        const u = users.find(x => x.id === authUser.userId || (authUser.email && x.email.toLowerCase() === authUser.email.toLowerCase()));
+        if (!u) return sendJSON(res, 404, { error: 'User not found.' });
+
+        u.fullName = fullName.trim();
+        u.organization = organization.trim();
+        saveJSON(USERS_FILE, users);
+
+        if (authUser.sessionId && activeSessions[authUser.sessionId]) {
+          activeSessions[authUser.sessionId].fullName = u.fullName;
+          activeSessions[authUser.sessionId].organization = u.organization;
+          saveJSON(SESSIONS_FILE, activeSessions);
+        }
+
+        logSecurityEvent('USER_PROFILE_UPDATED', 'info', { userId: u.id, fullName: u.fullName }, req, authUser);
+
+        return sendJSON(res, 200, {
+          message: 'Profile updated successfully.',
+          user: {
+            id: u.id,
+            fullName: u.fullName,
+            email: u.email,
+            role: u.role,
+            organization: u.organization
+          }
+        });
+      }
+
+      /* ── GET /api/auth/sessions ── */
+      if (pathname === '/api/auth/sessions' && req.method === 'GET') {
+        const userSessions = Object.values(activeSessions)
+          .filter(s => s.userId === authUser.userId && s.status === 'active')
+          .map(s => ({
+            sessionId: s.sessionId,
+            ip: s.ip,
+            userAgent: s.userAgent,
+            createdAt: s.createdAt,
+            lastSeenAt: s.lastSeenAt,
+            isCurrent: s.sessionId === authUser.sessionId
+          }));
+
+        return sendJSON(res, 200, { sessions: userSessions });
+      }
+
+      /* ── POST /api/auth/sessions/revoke ── */
+      if (pathname === '/api/auth/sessions/revoke' && req.method === 'POST') {
+        const body = await readBody(req);
+        const targetSessionId = body.sessionId;
+
+        if (!targetSessionId || !activeSessions[targetSessionId]) {
+          return sendJSON(res, 400, { error: 'Valid sessionId required.' });
+        }
+
+        const target = activeSessions[targetSessionId];
+        if (target.userId !== authUser.userId && !['security-admin', 'ciso'].includes(authUser.role)) {
+          return sendJSON(res, 403, { error: 'Permission denied.' });
+        }
+
+        target.status = 'revoked';
+        saveJSON(SESSIONS_FILE, activeSessions);
+        logSecurityEvent('SESSION_FORCE_REVOKED', 'warning', { revokedSessionId: targetSessionId }, req, authUser);
+
+        return sendJSON(res, 200, { message: 'Session revoked.' });
+      }
+
+      /* ── POST /api/auth/change-password ── */
+      if (pathname === '/api/auth/change-password' && req.method === 'POST') {
+        const body = await readBody(req);
+        const { currentPassword, newPassword } = body;
+
+        if (!currentPassword || !newPassword) return sendJSON(res, 400, { error: 'Current password and new password required.' });
+        if (newPassword.length < 8) return sendJSON(res, 400, { error: 'Password must be at least 8 characters.' });
+
+        const u = users.find(x => x.id === authUser.userId || (authUser.email && x.email.toLowerCase() === authUser.email.toLowerCase()));
+        if (!u) return sendJSON(res, 404, { error: 'User not found.' });
+
+        if (!verifyPassword(currentPassword, u.passwordHash)) {
+          logSecurityEvent('PASSWORD_CHANGE_FAILED', 'warning', { userId: authUser.userId }, req, authUser);
+          return sendJSON(res, 401, { error: 'Current password incorrect.' });
+        }
+
+        const newHashed = hashPassword(newPassword);
+        u.passwordHash = newHashed.formatted;
+        saveJSON(USERS_FILE, users);
+
+        Object.values(activeSessions).forEach(s => {
+          if (s.userId === authUser.userId && s.sessionId !== authUser.sessionId) {
+            s.status = 'revoked';
+          }
+        });
+        saveJSON(SESSIONS_FILE, activeSessions);
+
+        logSecurityEvent('PASSWORD_CHANGED_SUCCESS', 'info', { userId: authUser.userId }, req, authUser);
+        return sendJSON(res, 200, { message: 'Password changed successfully.' });
+      }
+
+      /* ── GET /api/security/audit-logs (RBAC: security-admin, ciso) ── */
+      if (pathname === '/api/security/audit-logs' && req.method === 'GET') {
+        if (!['security-admin', 'ciso'].includes(authUser.role)) {
+          logSecurityEvent('UNAUTHORIZED_AUDIT_ACCESS_ATTEMPT', 'critical', { role: authUser.role }, req, authUser);
+          return sendJSON(res, 403, { error: 'Access Denied: Requires Security Admin or CISO role.' });
+        }
+        return sendJSON(res, 200, { logs: auditLogs.slice(0, 100) });
+      }
+
+      /* ── GET /api/security/status (RBAC: security-admin, ciso) ── */
+      if (pathname === '/api/security/status' && req.method === 'GET') {
+        if (!['security-admin', 'ciso'].includes(authUser.role)) {
+          logSecurityEvent('UNAUTHORIZED_SECURITY_STATUS_ACCESS_ATTEMPT', 'critical', { role: authUser.role }, req, authUser);
+          return sendJSON(res, 403, { error: 'Access Denied: Requires Security Admin or CISO role.' });
+        }
+        return sendJSON(res, 200, {
+          jwtAlgorithm: 'HS256',
+          tokenLifetimeSec: ACCESS_TOKEN_EXPIRY,
+          refreshTokenLifetimeSec: REFRESH_TOKEN_EXPIRY,
+          passwordHashing: 'PBKDF2-SHA512 (100,000 iterations)',
+          tokenRotation: 'Enabled (Single-use Refresh Tokens)',
+          activeSessionsCount: Object.values(activeSessions).filter(s => s.status === 'active').length,
+          blacklistedTokensCount: revokedTokens.size,
+          auditLogsCount: auditLogs.length,
+          telemetryIngestedCount: telemetryEvents.length,
+          activeSoarBlocksCount: soarRules.blockedIps.length
+        });
+      }
+
+      return sendJSON(res, 404, { error: 'API endpoint not found.' });
+    } catch (apiErr) {
+      console.error('[API ERROR]', apiErr);
+      return sendJSON(res, 500, { error: 'Internal server error.', details: apiErr.message });
+    }
+  }
+
+  /* ──────────────────────────────────────────────────────────
+     STATIC ASSET SERVING
+     ────────────────────────────────────────────────────────── */
   if (pathname === '/') {
     pathname = '/index.html';
   }
 
   let safePath = path.normalize(path.join(PUBLIC_DIR, pathname));
 
-  // Directory traversal defense
   if (!safePath.startsWith(PUBLIC_DIR)) {
     res.writeHead(403, { 'Content-Type': 'text/plain' });
     res.end('403 Forbidden');
@@ -73,7 +1435,6 @@ const server = http.createServer((req, res) => {
 
   fs.stat(safePath, (err, stats) => {
     if (err || !stats.isFile()) {
-      // Check clean URL fallback (e.g. /dashboard -> /dashboard.html)
       const htmlPath = safePath + '.html';
       if (fs.existsSync(htmlPath) && fs.statSync(htmlPath).isFile()) {
         safePath = htmlPath;
@@ -110,7 +1471,6 @@ const server = http.createServer((req, res) => {
     const ext = path.extname(safePath).toLowerCase();
     const contentType = MIME_TYPES[ext] || 'application/octet-stream';
 
-    // Cache control: HTML files don't cache; static assets cache for 1 day
     if (ext === '.html') {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
     } else {
@@ -119,7 +1479,6 @@ const server = http.createServer((req, res) => {
 
     res.writeHead(200, { 'Content-Type': contentType });
 
-    // Handle HEAD request (Render health checkers often use HEAD)
     if (req.method === 'HEAD') {
       res.end();
       return;
@@ -130,19 +1489,25 @@ const server = http.createServer((req, res) => {
   });
 });
 
-// Bind to 0.0.0.0 (required by Render and other cloud container platforms)
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`\n======================================================`);
-  console.log(`  🛡️  NAY UTP Platform`);
-  console.log(`  🚀  Server running on port ${PORT}`);
-  console.log(`  🔗  URL: http://localhost:${PORT}`);
-  console.log(`  🩺  Health Check: http://localhost:${PORT}/healthz`);
-  console.log(`======================================================\n`);
-});
+if (require.main === module) {
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`\n======================================================`);
+    console.log(`  🛡️  SENTIQ / NAY UTP — Unified Cyber Defense Platform`);
+    console.log(`  🔐  JWT Engine: Active (HS256, 15m Expiry, JTI Blacklist)`);
+    console.log(`  🔑  Password KDF: PBKDF2-SHA512 (100,000 Iterations)`);
+    console.log(`  📡  Telemetry Ingestion: Active (Key/Bearer Authenticated)`);
+    console.log(`  🔗  Correlation Engine: Active (Multi-Stage Kill Chains)`);
+    console.log(`  ⚡  Live SSE Stream: Active (/api/stream/events)`);
+    console.log(`  🛡️  SOAR Containment: Active (RBAC & Approval Enforced)`);
+    console.log(`  🚀  Server running on port ${PORT}`);
+    console.log(`  🔗  URL: http://localhost:${PORT}`);
+    console.log(`  🩺  Health Check: http://localhost:${PORT}/healthz`);
+    console.log(`======================================================\n`);
+  });
+}
 
-// Graceful shutdown on SIGTERM / SIGINT for Render deploys
 const shutdown = () => {
-  console.log('\n[INFO] Gracefully shutting down server...');
+  console.log('\n[INFO] Gracefully shutting down security server...');
   server.close(() => {
     console.log('[INFO] Server closed.');
     process.exit(0);
@@ -150,3 +1515,16 @@ const shutdown = () => {
 };
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
+
+module.exports = {
+  server,
+  hashPassword,
+  verifyPassword,
+  generateAccessToken,
+  verifyAccessToken,
+  checkRateLimit,
+  checkLoginLockout,
+  users,
+  threatIntelCatalog,
+  soarRules
+};

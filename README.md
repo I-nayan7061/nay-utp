@@ -5,7 +5,7 @@
 ![Platform Status](https://img.shields.io/badge/status-active-success?style=for-the-badge)
 ![Node Version](https://img.shields.io/badge/node-%3E%3D18.0.0-blue?style=for-the-badge&logo=node.js)
 ![Architecture](https://img.shields.io/badge/architecture-zero--dependency-brightgreen?style=for-the-badge)
-![Security](https://img.shields.io/badge/security-SHA--256%20RBAC-critical?style=for-the-badge)
+![Security](https://img.shields.io/badge/security-JWT%20HS256%20%7C%20PBKDF2--SHA512-critical?style=for-the-badge)
 ![Deployment](https://img.shields.io/badge/deploy-Render%20Ready-46e3b7?style=for-the-badge&logo=render)
 ![Institution](https://img.shields.io/badge/MIT--ADT-School%20of%20Computing-red?style=for-the-badge)
 
@@ -114,15 +114,35 @@ NAY UTP adopts a decoupled, event-driven data flow that processes events from in
 
 ---
 
-## 🔒 Security Architecture & RBAC
+## 🔒 Enterprise Security Architecture & Access Control
 
-NAY UTP integrates enterprise-grade client-side security controls:
+NAY UTP features a multi-tiered security defense architecture implemented natively:
 
-- **Cryptographic Security:** Passwords hashed using standard **Web Crypto API SHA-256** with unique salts.
-- **Brute-Force Rate Limiting:** Enforces automatic account lockout for 30 seconds after 5 consecutive failed authentication attempts.
-- **Role-Based Access Control (RBAC):** Restricts administrative functions and sensitive actions according to authenticated role levels.
-- **Zero Third-Party Node Vulnerabilities:** Server written exclusively with Node.js built-in standard libraries (`http`, `fs`, `path`, `url`), eliminating `node_modules` attack surfaces.
-- **Hardened HTTP Headers:** Emits `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Access-Control-Allow-Origin: *`.
+- **RFC 7519 JSON Web Token (JWT) Engine:**
+  - Standard HMAC-SHA256 (`HS256`) signed access tokens.
+  - Short-lived Access Tokens (15 minutes) with automatic silent client refresh.
+  - Long-lived Rotating Refresh Tokens (7 days, single-use token rotation preventing replay attacks).
+  - Server-side JTI token revocation blacklist.
+- **Salted Key Derivation (PBKDF2-SHA512):**
+  - Passwords hashed using PBKDF2 with **100,000 iterations**, a cryptographically random **32-byte salt**, and SHA-512 digest.
+  - Constant-time verification (`crypto.timingSafeEqual`) to prevent side-channel timing attacks.
+- **Stateful Session Management & Remote Kill Switch:**
+  - Active session registry tracking IP, user-agent device, creation time, and last active timestamp.
+  - Device management panel enabling users and administrators to remotely revoke active sessions from other devices.
+- **Defense-in-Depth & Rate Limiting:**
+  - Per-IP sliding-window rate limiting on all endpoints.
+  - Account lockout after 5 consecutive failed login attempts with progressive cooldown.
+  - Cookie security flags: `HttpOnly; SameSite=Strict; Secure`.
+- **Role-Based Access Control (RBAC):**
+  - Fine-grained role hierarchy (`analyst`, `soc-manager`, `security-admin`, `ciso`).
+  - Restricts critical operations (e.g., audit log access, global rule definitions) to authorized personnel.
+- **Tamper-Evident Security Audit Trail:**
+  - Real-time logging of authentication events (`LOGIN_SUCCESS`, `LOGIN_FAILED`, `SESSION_REVOKED`, `PASSWORD_CHANGED`).
+  - Dedicated Audit Trail Explorer for Security Admins and CISOs.
+- **Hardened Security Headers:**
+  - `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `X-XSS-Protection`, `Strict-Transport-Security`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`.
+- **Zero Third-Party Node Vulnerabilities:**
+  - Built 100% on native Node.js standard libraries (`crypto`, `http`, `fs`, `path`, `url`), avoiding supply-chain risks.
 
 ---
 

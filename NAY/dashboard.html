@@ -136,11 +136,23 @@
   </header>
 
   <!-- STATUS BAR -->
-  <div class="status-bar" role="status" aria-label="System status">
-    <div class="status-item"><span class="dot dot-green" aria-hidden="true"></span><span>System Online</span></div>
-    <div class="status-item">Clock: <span id="status-clock">--:--:--</span></div>
-    <div class="status-item">Session: <span class="user-org-val">—</span></div>
-    <div class="status-item">Role: <span class="user-role-val capitalize">—</span></div>
+  <div class="status-bar" role="status" aria-label="System status" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+    <div style="display: flex; align-items: center; gap: 16px; flex-wrap: wrap;">
+      <div class="status-item"><span class="dot dot-green" aria-hidden="true"></span><span>System Online</span></div>
+      <div class="status-item"><span class="dot dot-green" id="stream-dot" aria-hidden="true"></span><span id="stream-status">Telemetry Stream: Connected</span></div>
+      <div class="status-item">Clock: <span id="status-clock">--:--:--</span></div>
+      <div class="status-item">Role: <span class="user-role-val capitalize">—</span></div>
+    </div>
+    <div style="display: flex; align-items: center; gap: 8px;">
+      <select id="sim-scenario-select" class="form-input form-select" style="padding: 2px 8px; font-size: 0.75rem; height: 26px; width: auto; background: var(--bg-surface); border-color: var(--border);" aria-label="Simulation Scenario">
+        <option value="cobalt_strike">Cobalt Strike C2 (APT28)</option>
+        <option value="sqli_exfil">SQLi Exfiltration (LockBit)</option>
+        <option value="brute_force">SSH Brute Force Sweep</option>
+      </select>
+      <button type="button" class="btn btn-primary btn-sm" id="btn-simulate-attack" style="font-size: 0.75rem; padding: 3px 12px; height: 26px; display: flex; align-items: center; gap: 4px;">
+        <span>⚡ Run Attack Simulation</span>
+      </button>
+    </div>
   </div>
 
   <!-- NOTIFICATION PANEL -->
@@ -538,13 +550,9 @@
                 <input class="form-input" type="text" id="pf-org" name="pf-org" >
               </div>
               <div class="form-group">
-                <label class="form-label" for="pf-role">Role</label>
-                <select class="form-input form-select" id="pf-role" name="pf-role">
-                  <option value="analyst">SOC Analyst</option>
-                  <option value="soc-manager">SOC Manager</option>
-                  <option value="security-admin">Security Admin</option>
-                  <option value="ciso">CISO</option>
-                </select>
+                <label class="form-label" for="pf-role">Assigned Role (Read-Only)</label>
+                <input class="form-input" type="text" id="pf-role" name="pf-role" readonly disabled style="opacity: 0.85; cursor: not-allowed; background: var(--bg-surface);">
+                <small style="color: var(--text-muted); font-size: 0.75rem; margin-top: 4px; display: block;">Roles are managed by Security Administration and cannot be changed here.</small>
               </div>
             </div>
             <span class="form-error mb-3" id="pf-err"></span>
@@ -586,12 +594,83 @@
 
         <!-- Session Info -->
         <div class="chart-card mb-5">
-          <div class="section-hdr"><div class="section-title">ℹ️ Session Information</div></div>
+          <div class="section-hdr"><div class="section-title">ℹ️ Current Session Overview</div></div>
           <div class="session-info-list">
             <div class="session-info-row"><span class="text-muted">Logged in as</span><span class="user-email-val">—</span></div>
             <div class="session-info-row"><span class="text-muted">Organization</span><span class="user-org-val">—</span></div>
             <div class="session-info-row"><span class="text-muted">Login time</span><span id="session-login-time">—</span></div>
-            <div class="session-info-row"><span class="text-muted">Session scope</span><span>This browser tab</span></div>
+            <div class="session-info-row"><span class="text-muted">Session ID</span><span id="session-id-val" class="font-mono text-cyan" style="font-size:0.8rem;">—</span></div>
+            <div class="session-info-row"><span class="text-muted">Auth Engine</span><span id="session-engine-val" class="badge badge-success">JWT Server Mode</span></div>
+          </div>
+        </div>
+
+        <!-- Session & JWT Token Security Spec -->
+        <div class="chart-card mb-5">
+          <div class="section-hdr">
+            <div class="section-title">🛡️ Cryptographic & Token Security Architecture</div>
+            <span class="badge badge-cyan" id="sec-mode-badge">RFC 7519 JWT Active</span>
+          </div>
+          <div class="session-info-list mb-4">
+            <div class="session-info-row"><span class="text-muted">Authentication Standard</span><span class="font-mono" style="color:var(--cyan);">RFC 7519 JSON Web Token (HS256)</span></div>
+            <div class="session-info-row"><span class="text-muted">Password Key Derivation</span><span class="font-mono" style="color:var(--green);">PBKDF2-SHA512 (100,000 rounds, 32B salt)</span></div>
+            <div class="session-info-row"><span class="text-muted">Access Token Lifespan</span><span class="font-mono">15 minutes (Silent Auto-Refresh Enabled)</span></div>
+            <div class="session-info-row"><span class="text-muted">Refresh Token Lifecycle</span><span class="font-mono">7 days (Single-Use Token Rotation)</span></div>
+            <div class="session-info-row"><span class="text-muted">Revocation & Defense</span><span class="font-mono" style="color:var(--yellow);">Server JTI Blacklist + Sliding-Window Rate Limiting</span></div>
+          </div>
+          <div class="flex gap-3">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-refresh-token-now">🔄 Force Token Refresh</button>
+          </div>
+        </div>
+
+        <!-- Active Sessions & Remote Kill Switch -->
+        <div class="chart-card mb-5">
+          <div class="section-hdr">
+            <div class="section-title">📱 Active Sessions & Device Management</div>
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-reload-sessions">🔄 Refresh Devices</button>
+          </div>
+          <p class="chart-sub-note mb-3">View all currently active sessions authenticated with your credentials. You can remotely revoke access to any device.</p>
+          <div class="table-wrapper">
+            <table class="data-table" id="sessions-table">
+              <thead>
+                <tr>
+                  <th>Device / Browser</th>
+                  <th>IP Address</th>
+                  <th>Signed In</th>
+                  <th>Last Active</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="sessions-tbody">
+                <tr><td colspan="6" class="text-center text-muted py-3">Loading active sessions...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Security Audit Logs (Visible to Security Admin & CISO) -->
+        <div class="chart-card mb-5" id="audit-log-card" style="display:none;">
+          <div class="section-hdr">
+            <div class="section-title">📋 Security Audit Trail & Access Logs</div>
+            <span class="badge badge-purple">Admin / CISO Audit Mode</span>
+          </div>
+          <p class="chart-sub-note mb-3">Tamper-evident log of authentication events, token refresh requests, account lockouts, and privilege changes.</p>
+          <div class="table-wrapper">
+            <table class="data-table" id="audit-table">
+              <thead>
+                <tr>
+                  <th>Timestamp</th>
+                  <th>Event</th>
+                  <th>User / Email</th>
+                  <th>Client IP</th>
+                  <th>Severity</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody id="audit-tbody">
+                <tr><td colspan="6" class="text-center text-muted py-3">Loading security audit trail...</td></tr>
+              </tbody>
+            </table>
           </div>
         </div>
 

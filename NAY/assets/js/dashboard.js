@@ -1,5 +1,5 @@
 /**
- * dashboard.js — Shell Controller (No ES Modules)
+ * dashboard.js — Shell Controller & Real-Time Event Broker
  * Depends on: auth.js (loaded first)
  * Exposes: window.NAY.dash
  */
@@ -50,7 +50,6 @@ window.NAY = window.NAY || {};
     }, duration);
   }
 
-  // Also expose globally so module files can call it before NAY.dash is set
   window.showToast = showToast;
 
   /* ──────────────────────────────────────────────
@@ -150,9 +149,6 @@ window.NAY = window.NAY || {};
   /* ──────────────────────────────────────────────
      NOTIFICATIONS
   ────────────────────────────────────────────── */
-  /* ──────────────────────────────────────────────
-     NOTIFICATIONS
-  ────────────────────────────────────────────── */
   var NOTIFS_KEY = 'nay_notifications';
 
   function getPlatformNotifications() {
@@ -165,7 +161,6 @@ window.NAY = window.NAY || {};
     try { feed = JSON.parse(localStorage.getItem('nay_threat_feed') || '[]'); } catch (e) {}
     try { incidents = JSON.parse(localStorage.getItem('nay_incidents') || '[]'); } catch (e) {}
 
-    // Pull notifications directly from active high/critical threats
     feed.forEach(function (t) {
       if (t.status === 'Active' && (t.severity === 'critical' || t.severity === 'high')) {
         notifs.push({
@@ -179,7 +174,6 @@ window.NAY = window.NAY || {};
       }
     });
 
-    // Pull notifications from open critical incidents
     incidents.forEach(function (i) {
       if ((i.status === 'open' || i.status === 'investigating') && i.severity === 'critical') {
         notifs.push({
@@ -287,6 +281,108 @@ window.NAY = window.NAY || {};
   }
 
   /* ──────────────────────────────────────────────
+     LIVE TELEMETRY STREAM & SIMULATOR
+  ────────────────────────────────────────────── */
+  function initLiveStream() {
+    var streamStatus = document.getElementById('stream-status');
+    var streamDot = document.getElementById('stream-dot');
+    var simBtn = document.getElementById('btn-simulate-attack');
+    var simSelect = document.getElementById('sim-scenario-select');
+
+    if (!window.EventSource || (window.location.protocol !== 'http:' && window.location.protocol !== 'https:')) {
+      if (streamStatus) streamStatus.textContent = 'Telemetry: Sandbox Mode';
+      if (streamDot) streamDot.className = 'dot dot-yellow';
+      return;
+    }
+
+    try {
+      var evtSource = new EventSource('/api/stream/events');
+
+      evtSource.onopen = function () {
+        if (streamStatus) streamStatus.textContent = 'Live Stream: Active';
+        if (streamDot) streamDot.className = 'dot dot-green';
+      };
+
+      evtSource.onerror = function () {
+        if (streamStatus) streamStatus.textContent = 'Stream: Reconnecting...';
+        if (streamDot) streamDot.className = 'dot dot-yellow';
+      };
+
+      evtSource.addEventListener('telemetry', function (e) {
+        try {
+          var ev = JSON.parse(e.data);
+          if (ev.severity === 'critical' || ev.severity === 'high') {
+            var actor = (ev.threatIntel && ev.threatIntel.actor) || 'Unattributed';
+            window.showToast('🚨 Ingested: ' + ev.eventType + ' from ' + ev.sourceIp + ' [' + actor + ']', 'warning', 3500);
+          }
+        } catch (err) {}
+      });
+
+      evtSource.addEventListener('incident_created', function (e) {
+        try {
+          var inc = JSON.parse(e.data);
+          window.showToast('🔥 Attack Chain Correlated: ' + inc.title, 'error', 5500);
+          var current = window.NAY.incidents ? window.NAY.incidents.getIncidents() : [];
+          if (!current.some(function (x) { return x.id === inc.id; })) {
+            current.unshift(inc);
+            localStorage.setItem('nay_incidents', JSON.stringify(current));
+            window.dispatchEvent(new CustomEvent('incidents:changed'));
+          }
+        } catch (err) {}
+      });
+
+      evtSource.addEventListener('attack_chain_formed', function (e) {
+        try {
+          var chain = JSON.parse(e.data);
+          window.showToast('🔗 Attack Chain [' + chain.chainId + ']: ' + chain.incident.mitreTactic, 'info', 4500);
+          window.dispatchEvent(new CustomEvent('incidents:changed'));
+        } catch (err) {}
+      });
+
+      evtSource.addEventListener('soar_action', function (e) {
+        try {
+          var soar = JSON.parse(e.data);
+          window.showToast('🛡️ SOAR Response: ' + soar.result, 'success', 5000);
+        } catch (err) {}
+      });
+    } catch (e) {
+      console.warn('[SSE] EventSource init failed:', e);
+    }
+
+    if (simBtn) {
+      simBtn.onclick = async function () {
+        var scenario = simSelect ? simSelect.value : 'cobalt_strike';
+        simBtn.disabled = true;
+        simBtn.innerHTML = '<span>⚡ Simulating...</span>';
+
+        window.showToast('🚀 Injecting ' + scenario + ' attack telemetry stream...', 'info', 2500);
+
+        try {
+          var fetchFn = (window.NAY && window.NAY.auth && window.NAY.auth.authFetch)
+            ? window.NAY.auth.authFetch
+            : fetch;
+          var res = await fetchFn('/api/telemetry/simulate-attack', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ scenario: scenario })
+          });
+          var data = await res.json().catch(function () { return {}; });
+          if (res.ok) {
+            window.showToast('✅ ' + data.message + ' (' + data.eventsGenerated + ' events, ' + data.incidentsCorrelated + ' incident formed)', 'success', 5000);
+          } else {
+            window.showToast('Simulation failed: ' + (data.error || ('HTTP ' + res.status)), 'error');
+          }
+        } catch (err) {
+          window.showToast('Failed to trigger simulation: ' + err.message, 'error');
+        } finally {
+          simBtn.disabled = false;
+          simBtn.innerHTML = '<span>⚡ Run Attack Simulation</span>';
+        }
+      };
+    }
+  }
+
+  /* ──────────────────────────────────────────────
      LOGOUT
   ────────────────────────────────────────────── */
   function initLogout() {
@@ -308,7 +404,7 @@ window.NAY = window.NAY || {};
   /* ──────────────────────────────────────────────
      INIT
   ────────────────────────────────────────────── */
-  document.addEventListener('DOMContentLoaded', function () {
+  document.addEventListener('DOMContentLoaded', async function () {
     var session = window.NAY.auth.getSession();
     if (!session) { window.location.replace('login.html'); return; }
 
@@ -317,10 +413,21 @@ window.NAY = window.NAY || {};
     initDropdowns();
     initLogout();
     initClock();
+    initLiveStream();
     renderNotifications();
     window.addEventListener('incidents:changed', renderNotifications);
     window.addEventListener('threatfeed:changed', renderNotifications);
-    initNav(); // triggers first module:activate — must be LAST
+    initNav();
+
+    if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
+      try {
+        var meRes = await window.NAY.auth.authFetch('/api/auth/me');
+        if (meRes.status === 401) {
+          console.warn('[AUTH] Session revoked on server. Logging out...');
+          window.NAY.auth.logout();
+        }
+      } catch (e) {}
+    }
   });
 
   /* ──────────────────────────────────────────────

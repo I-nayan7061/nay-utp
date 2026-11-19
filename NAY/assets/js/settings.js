@@ -7,6 +7,20 @@
 window.NAY = window.NAY || {};
 
 (function () {
+  function escHtml(str) {
+    const d = document.createElement('div');
+    d.textContent = String(str || '');
+    return d.innerHTML;
+  }
+
+  function formatDate(iso) {
+    if (!iso) return '—';
+    return new Date(iso).toLocaleString('en-IN', {
+      day: '2-digit', month: 'short', year: 'numeric',
+      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+    });
+  }
+
   function populateSettings() {
     var session = window.NAY.auth.getSession();
     if (!session) return;
@@ -15,9 +29,19 @@ window.NAY = window.NAY || {};
     if (f.elements['pf-name'])  f.elements['pf-name'].value  = session.fullName;
     if (f.elements['pf-email']) f.elements['pf-email'].value = session.email;
     if (f.elements['pf-org'])   f.elements['pf-org'].value   = session.organization;
-    if (f.elements['pf-role'])  f.elements['pf-role'].value  = session.role;
+    if (f.elements['pf-role'])  f.elements['pf-role'].value  = (session.role || '').replace(/-/g, ' ').toUpperCase();
+    
     var loginEl = document.getElementById('session-login-time');
-    if (loginEl) loginEl.textContent = new Date(session.loginTime).toLocaleString('en-IN',{hour12:false});
+    if (loginEl) loginEl.textContent = formatDate(session.loginTime);
+
+    var sessIdEl = document.getElementById('session-id-val');
+    if (sessIdEl) sessIdEl.textContent = session.sessionId || 'Local Session';
+
+    var engineEl = document.getElementById('session-engine-val');
+    if (engineEl) {
+      engineEl.textContent = session.authMode === 'JWT_SERVER' ? 'RFC 7519 JWT Mode' : 'Local Sandbox Mode';
+      engineEl.className = 'badge ' + (session.authMode === 'JWT_SERVER' ? 'badge-success' : 'badge-warning');
+    }
   }
 
   function applyStrength(pw, fillId, labelId) {
@@ -32,22 +56,28 @@ window.NAY = window.NAY || {};
   function initProfileForm() {
     var form = document.getElementById('profile-form');
     if (!form) return;
-    form.addEventListener('submit', function (e) {
+    form.addEventListener('submit', async function (e) {
       e.preventDefault();
       var errEl = document.getElementById('pf-err');
       var name  = form.elements['pf-name'].value.trim();
       var org   = form.elements['pf-org'].value.trim();
-      var role  = form.elements['pf-role'].value;
       if (!name || name.length < 3) { if (errEl) errEl.textContent = 'Name must be at least 3 characters.'; return; }
       if (!org)                      { if (errEl) errEl.textContent = 'Organization is required.'; return; }
       if (errEl) errEl.textContent = '';
       var session = window.NAY.auth.getSession();
-      window.NAY.auth.updateProfile(session.userId, { fullName: name, organization: org, role: role });
-      document.querySelectorAll('.user-name-val').forEach(function (el) { el.textContent = name; });
-      document.querySelectorAll('.user-role-val').forEach(function (el) { el.textContent = role.replace(/-/g,' '); });
-      document.querySelectorAll('.user-org-val').forEach(function (el) { el.textContent = org; });
-      document.querySelectorAll('.user-avatar-init').forEach(function (el) { el.textContent = name.split(' ').map(function (n) { return n[0]; }).join('').slice(0,2).toUpperCase(); });
-      window.showToast('Profile updated successfully', 'success');
+      if (!session) return;
+      try {
+        var updated = await window.NAY.auth.updateProfile(session.userId, { fullName: name, organization: org });
+        var activeName = (updated && updated.fullName) || name;
+        var activeOrg = (updated && updated.organization) || org;
+        document.querySelectorAll('.user-name-val').forEach(function (el) { el.textContent = activeName; });
+        document.querySelectorAll('.user-org-val').forEach(function (el) { el.textContent = activeOrg; });
+        document.querySelectorAll('.user-avatar-init').forEach(function (el) { el.textContent = activeName.split(' ').map(function (n) { return n[0]; }).join('').slice(0,2).toUpperCase(); });
+        window.showToast('Profile updated successfully', 'success');
+      } catch (err) {
+        if (errEl) errEl.textContent = err.message || 'Profile update failed.';
+        window.showToast(err.message || 'Profile update failed', 'error');
+      }
     });
   }
 
@@ -71,14 +101,147 @@ window.NAY = window.NAY || {};
         if (errEl) errEl.textContent = '';
         form.reset();
         applyStrength('', 'pw-chg-strength-fill', 'pw-chg-strength-label');
-        window.showToast('Password changed. Signing out in 3 seconds...', 'success', 4000);
-        setTimeout(function () { window.NAY.auth.logout(); }, 3000);
+        window.showToast('Password changed successfully. Signing out for security...', 'success', 3500);
+        setTimeout(function () { window.NAY.auth.logout(); }, 2500);
       }).catch(function (err) {
         if (errEl) errEl.textContent = err.message;
       }).finally(function () {
         if (submitBtn) submitBtn.classList.remove('loading');
       });
     });
+  }
+
+  /* ── Active Sessions & Remote Revocation ── */
+  async function loadActiveSessions() {
+    var tbody = document.getElementById('sessions-tbody');
+    if (!tbody) return;
+
+    tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-3">Loading active sessions...</td></tr>';
+    var sessions = await window.NAY.auth.getActiveSessions();
+
+    if (!sessions || sessions.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-3">No active remote sessions found. (Current session active)</td></tr>';
+      return;
+    }
+
+    var html = '';
+    sessions.forEach(function (s) {
+      var ua = s.userAgent || 'Unknown Device';
+      var shortUa = ua.length > 45 ? ua.slice(0, 42) + '...' : ua;
+      var isCurrent = s.isCurrent;
+
+      html += '<tr>' +
+        '<td><strong>' + escHtml(shortUa) + '</strong>' + (isCurrent ? ' <span class="badge badge-success ml-2" style="font-size:0.7rem;">THIS DEVICE</span>' : '') + '</td>' +
+        '<td class="font-mono">' + escHtml(s.ip || '127.0.0.1') + '</td>' +
+        '<td>' + formatDate(s.createdAt) + '</td>' +
+        '<td>' + formatDate(s.lastSeenAt) + '</td>' +
+        '<td><span class="badge badge-success">Active</span></td>' +
+        '<td>' +
+          (isCurrent
+            ? '<button type="button" class="btn btn-secondary btn-sm" onclick="window.NAY.auth.logout()">Sign Out</button>'
+            : '<button type="button" class="btn btn-danger btn-sm revoke-btn" data-sess="' + escHtml(s.sessionId) + '">Revoke</button>') +
+        '</td>' +
+      '</tr>';
+    });
+    tbody.innerHTML = html;
+
+    // Attach click events to revoke buttons
+    tbody.querySelectorAll('.revoke-btn').forEach(function (btn) {
+      btn.onclick = async function () {
+        var sessId = btn.getAttribute('data-sess');
+        btn.disabled = true;
+        btn.textContent = 'Revoking...';
+        try {
+          await window.NAY.auth.revokeSession(sessId);
+          window.showToast('Remote session revoked successfully', 'success');
+          loadActiveSessions();
+        } catch (err) {
+          window.showToast(err.message, 'error');
+          btn.disabled = false;
+          btn.textContent = 'Revoke';
+        }
+      };
+    });
+  }
+
+  /* ── Security Audit Logs Explorer ── */
+  async function loadAuditLogs() {
+    var session = window.NAY.auth.getSession();
+    var card = document.getElementById('audit-log-card');
+    var tbody = document.getElementById('audit-tbody');
+    if (!card || !tbody) return;
+
+    // Show only for security-admin and ciso
+    if (!session || !['security-admin', 'ciso'].includes(session.role)) {
+      card.style.display = 'none';
+      return;
+    }
+
+    card.style.display = 'block';
+    tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-3">Fetching security audit events...</td></tr>';
+
+    var logs = await window.NAY.auth.getAuditLogs();
+    if (!logs || logs.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-3">No security audit events logged yet.</td></tr>';
+      return;
+    }
+
+    var sevClasses = {
+      info: 'badge-info',
+      warning: 'badge-warning',
+      critical: 'badge-critical'
+    };
+
+    var html = '';
+    logs.slice(0, 50).forEach(function (l) {
+      html += '<tr>' +
+        '<td class="font-mono" style="font-size:0.75rem;">' + formatDate(l.timestamp) + '</td>' +
+        '<td><span class="font-mono text-cyan" style="font-weight:600;">' + escHtml(l.eventType) + '</span></td>' +
+        '<td>' + escHtml(l.email || 'anonymous') + '</td>' +
+        '<td class="font-mono">' + escHtml(l.ip) + '</td>' +
+        '<td><span class="badge ' + (sevClasses[l.severity] || 'badge-info') + '">' + escHtml((l.severity||'info').toUpperCase()) + '</span></td>' +
+        '<td style="font-size:0.78rem; color:var(--text-secondary); max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">' +
+          escHtml(JSON.stringify(l.details || {})) +
+        '</td>' +
+      '</tr>';
+    });
+    tbody.innerHTML = html;
+  }
+
+  /* ── Token Refresh Button ── */
+  function initTokenRefreshBtn() {
+    var btn = document.getElementById('btn-refresh-token-now');
+    if (btn) {
+      btn.onclick = async function () {
+        btn.disabled = true;
+        btn.textContent = 'Refreshing...';
+        try {
+          var res = await fetch('/api/auth/refresh', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ refreshToken: localStorage.getItem('nay_utp_refresh_token') })
+          });
+          if (!res.ok) throw new Error('Token refresh rejected by server');
+          var data = await res.json();
+          sessionStorage.setItem('nay_utp_access_token', data.accessToken);
+          localStorage.setItem('nay_utp_refresh_token', data.refreshToken);
+          window.showToast('Access Token & Refresh Token rotated successfully (HS256)', 'success');
+        } catch (e) {
+          window.showToast('Token refresh failed: ' + e.message, 'warning');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '🔄 Force Token Refresh';
+        }
+      };
+    }
+
+    var reloadSessionsBtn = document.getElementById('btn-reload-sessions');
+    if (reloadSessionsBtn) {
+      reloadSessionsBtn.onclick = function () {
+        loadActiveSessions();
+        window.showToast('Device list refreshed', 'info');
+      };
+    }
   }
 
   function initDataManagement() {
@@ -114,6 +277,9 @@ window.NAY = window.NAY || {};
     populateSettings();
     initProfileForm();
     initPasswordForm();
+    initTokenRefreshBtn();
+    loadActiveSessions();
+    loadAuditLogs();
     initDataManagement();
   }
 

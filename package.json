@@ -8,7 +8,9 @@
   },
   "scripts": {
     "start": "node server.js",
-    "dev": "node server.js"
+    "dev": "node server.js",
+    "test": "node test-suite.js",
+    "test:security": "node test-security.js"
   },
   "keywords": [
     "cybersecurity",
