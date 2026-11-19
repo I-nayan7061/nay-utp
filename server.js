@@ -77,7 +77,15 @@ const {
   responseService,
   playbookService,
   remediationService,
-  watchlistService
+  watchlistService,
+  anticipationService,
+  trendService,
+  attackPathService,
+  predictionService,
+  feedbackService,
+  ruleImprovementService,
+  proactiveRecommendationService,
+  dataQualityService
 } = require('./db/services');
 
 // Operational Cybersecurity Engine (Phase 3 & Phase 5)
@@ -2199,6 +2207,325 @@ const server = http.createServer(async (req, res) => {
         }
         const diff = riskEngine.compareRiskAssessments(before, after);
         return sendJSON(res, 200, diff);
+      }
+
+      /* ──────────────────────────────────────────────────────────
+         PHASE 6: CYBER THREAT ANTICIPATION, CONTINUOUS LEARNING & PREDICTIVE ANALYTICS
+         ────────────────────────────────────────────────────────── */
+
+      /* ── 1. Early Warnings Endpoints ── */
+      if (pathname === '/api/anticipation/warnings' && req.method === 'GET') {
+        const filters = {
+          status: parsedUrl.searchParams.get('status'),
+          severity: parsedUrl.searchParams.get('severity'),
+          category: parsedUrl.searchParams.get('category'),
+          limit: parsedUrl.searchParams.get('limit'),
+          offset: parsedUrl.searchParams.get('offset')
+        };
+        const warnings = anticipationService.listWarnings(filters);
+        return sendJSON(res, 200, { total: warnings.length, warnings });
+      }
+
+      if (pathname === '/api/anticipation/warnings/scan' && req.method === 'POST') {
+        if (authUser.role === 'viewer') {
+          return sendJSON(res, 403, { error: 'Access Denied: Viewers cannot trigger threat anticipation scans.' });
+        }
+        try {
+          const generated = await anticipationService.scanWarnings();
+          broadcastEvent('threat_warnings_updated', { count: generated.length });
+          return sendJSON(res, 200, {
+            message: `Threat anticipation scan complete. ${generated.length} warning(s) analyzed.`,
+            generated_count: generated.length,
+            warnings: generated
+          });
+        } catch (scanErr) {
+          return sendJSON(res, 500, { error: scanErr.message });
+        }
+      }
+
+      if (pathname === '/api/anticipation/metrics' && req.method === 'GET') {
+        const metrics = anticipationService.getMetrics();
+        return sendJSON(res, 200, metrics);
+      }
+
+      const warnMatch = matchRoute('/api/anticipation/warnings/:id', pathname);
+      if (warnMatch && req.method === 'GET') {
+        const warning = anticipationService.getWarning(warnMatch.id);
+        if (!warning) return sendJSON(res, 404, { error: `Early warning not found: ${warnMatch.id}` });
+        return sendJSON(res, 200, warning);
+      }
+
+      const warnStatusMatch = matchRoute('/api/anticipation/warnings/:id/status', pathname);
+      if (warnStatusMatch && req.method === 'PATCH') {
+        if (authUser.role === 'viewer') {
+          return sendJSON(res, 403, { error: 'Access Denied: Viewers cannot update warning status.' });
+        }
+        const body = await readBody(req);
+        try {
+          const updated = anticipationService.updateWarningStatus(warnStatusMatch.id, body, authUser);
+          broadcastEvent('warning_status_updated', updated);
+          return sendJSON(res, 200, updated);
+        } catch (warnErr) {
+          return sendJSON(res, 400, { error: warnErr.message });
+        }
+      }
+
+      /* ── 2. Historical Security Trends Endpoint ── */
+      if (pathname === '/api/trends/security' && req.method === 'GET') {
+        const options = {
+          time_filter: parsedUrl.searchParams.get('time_filter') || 'last_30d',
+          start_date: parsedUrl.searchParams.get('start_date'),
+          end_date: parsedUrl.searchParams.get('end_date'),
+          include_simulated: parsedUrl.searchParams.get('include_simulated') !== 'false'
+        };
+        try {
+          const trends = await trendService.getTrends(options);
+          return sendJSON(res, 200, trends);
+        } catch (trendErr) {
+          return sendJSON(res, 400, { error: trendErr.message });
+        }
+      }
+
+      /* ── 3. Attack Path and Exposure Graph Endpoint ── */
+      if (pathname === '/api/anticipation/attack-paths' && req.method === 'GET') {
+        const options = {
+          minHops: parsedUrl.searchParams.get('min_hops') ? parseInt(parsedUrl.searchParams.get('min_hops'), 10) : 1,
+          focusAsset: parsedUrl.searchParams.get('focus_asset') || null
+        };
+        const attackPaths = await attackPathService.getAttackPaths(options);
+        return sendJSON(res, 200, attackPaths);
+      }
+
+      /* ── 4. Predictive Security Analytics Endpoints ── */
+      if (pathname === '/api/anticipation/predictions' && req.method === 'GET') {
+        const filters = {
+          metric_name: parsedUrl.searchParams.get('metric_name'),
+          forecast_horizon: parsedUrl.searchParams.get('forecast_horizon'),
+          model_type: parsedUrl.searchParams.get('model_type'),
+          limit: parsedUrl.searchParams.get('limit')
+        };
+        const forecasts = predictionService.getForecasts(filters);
+        return sendJSON(res, 200, { forecasts });
+      }
+
+      if (pathname === '/api/anticipation/predictions/forecast' && req.method === 'POST') {
+        if (authUser.role === 'viewer') {
+          return sendJSON(res, 403, { error: 'Access Denied: Viewers cannot trigger forecasting models.' });
+        }
+        const body = await readBody(req);
+        try {
+          const results = await predictionService.generateForecasts({
+            horizon: body.horizon || parsedUrl.searchParams.get('horizon') || '7d'
+          });
+          return sendJSON(res, 200, results);
+        } catch (predErr) {
+          return sendJSON(res, 500, { error: predErr.message });
+        }
+      }
+
+      /* ── 5. Continuous Learning & Analyst Feedback Endpoints ── */
+      if (pathname === '/api/feedback' && req.method === 'GET') {
+        const filters = {
+          target_type: parsedUrl.searchParams.get('target_type'),
+          target_id: parsedUrl.searchParams.get('target_id'),
+          feedback_type: parsedUrl.searchParams.get('feedback_type'),
+          status: parsedUrl.searchParams.get('status'),
+          limit: parsedUrl.searchParams.get('limit')
+        };
+        const feedbackList = feedbackService.listFeedback(filters);
+        return sendJSON(res, 200, { feedback: feedbackList });
+      }
+
+      if (pathname === '/api/feedback' && req.method === 'POST') {
+        if (authUser.role === 'viewer') {
+          return sendJSON(res, 403, { error: 'Access Denied: Viewers cannot submit feedback.' });
+        }
+        const body = await readBody(req);
+        try {
+          const record = await feedbackService.submitFeedback(body, authUser);
+          return sendJSON(res, 201, record);
+        } catch (fbErr) {
+          return sendJSON(res, 400, { error: fbErr.message });
+        }
+      }
+
+      const fbReviewMatch = matchRoute('/api/feedback/:id/review', pathname);
+      if (fbReviewMatch && req.method === 'PATCH') {
+        if (!['soc-manager', 'security-admin', 'ciso'].includes(authUser.role)) {
+          return sendJSON(res, 403, { error: 'Access Denied: Feedback review requires SOC Manager, Security Admin, or CISO role.' });
+        }
+        const body = await readBody(req);
+        try {
+          const reviewed = feedbackService.reviewFeedback(fbReviewMatch.id, body, authUser);
+          return sendJSON(res, 200, reviewed);
+        } catch (revErr) {
+          return sendJSON(res, 400, { error: revErr.message });
+        }
+      }
+
+      /* ── 6. Detection Rule Improvement Workflow Endpoints ── */
+      if (pathname === '/api/rules/improvements' && req.method === 'GET') {
+        const filters = {
+          rule_id: parsedUrl.searchParams.get('rule_id'),
+          status: parsedUrl.searchParams.get('status'),
+          limit: parsedUrl.searchParams.get('limit')
+        };
+        const suggestions = ruleImprovementService.listSuggestions(filters);
+        return sendJSON(res, 200, { suggestions });
+      }
+
+      if (pathname === '/api/rules/improvements' && req.method === 'POST') {
+        if (authUser.role === 'viewer') {
+          return sendJSON(res, 403, { error: 'Access Denied: Viewers cannot create rule improvement suggestions.' });
+        }
+        const body = await readBody(req);
+        try {
+          const created = await ruleImprovementService.createSuggestion(body, authUser);
+          return sendJSON(res, 201, created);
+        } catch (risErr) {
+          return sendJSON(res, 400, { error: risErr.message });
+        }
+      }
+
+      const risMatch = matchRoute('/api/rules/improvements/:id', pathname);
+      if (risMatch && req.method === 'GET') {
+        const item = ruleImprovementService.getSuggestion(risMatch.id);
+        if (!item) return sendJSON(res, 404, { error: `Rule improvement suggestion not found: ${risMatch.id}` });
+        return sendJSON(res, 200, item);
+      }
+
+      const risReplayMatch = matchRoute('/api/rules/improvements/:id/replay', pathname);
+      if (risReplayMatch && req.method === 'POST') {
+        if (authUser.role === 'viewer') {
+          return sendJSON(res, 403, { error: 'Access Denied: Viewers cannot execute historical replay simulation.' });
+        }
+        const body = await readBody(req);
+        try {
+          const replay = await ruleImprovementService.simulateReplay(risReplayMatch.id, body);
+          return sendJSON(res, 200, replay);
+        } catch (repErr) {
+          return sendJSON(res, 400, { error: repErr.message });
+        }
+      }
+
+      const risReviewMatch = matchRoute('/api/rules/improvements/:id/review', pathname);
+      if (risReviewMatch && req.method === 'POST') {
+        if (!['soc-manager', 'security-admin', 'ciso'].includes(authUser.role)) {
+          return sendJSON(res, 403, { error: 'Access Denied: Rule review requires SOC Manager, Security Admin, or CISO role.' });
+        }
+        const body = await readBody(req);
+        try {
+          const reviewed = ruleImprovementService.reviewSuggestion(risReviewMatch.id, body, authUser);
+          return sendJSON(res, 200, reviewed);
+        } catch (revErr) {
+          return sendJSON(res, 400, { error: revErr.message });
+        }
+      }
+
+      const risPubMatch = matchRoute('/api/rules/improvements/:id/publish', pathname);
+      if (risPubMatch && req.method === 'POST') {
+        if (!['soc-manager', 'security-admin', 'ciso'].includes(authUser.role)) {
+          return sendJSON(res, 403, { error: 'Access Denied: Publishing rule improvements requires SOC Manager, Security Admin, or CISO role.' });
+        }
+        try {
+          const published = await ruleImprovementService.publishSuggestion(risPubMatch.id, authUser);
+          logSecurityEvent('DETECTION_RULE_IMPROVEMENT_PUBLISHED', 'warning', {
+            suggestionId: published.id,
+            ruleId: published.rule_id
+          }, req, authUser);
+          return sendJSON(res, 200, published);
+        } catch (pubErr) {
+          return sendJSON(res, 400, { error: pubErr.message });
+        }
+      }
+
+      const risRollbackMatch = matchRoute('/api/rules/improvements/:id/rollback', pathname);
+      if (risRollbackMatch && req.method === 'POST') {
+        if (!['soc-manager', 'security-admin', 'ciso'].includes(authUser.role)) {
+          return sendJSON(res, 403, { error: 'Access Denied: Rollback requires SOC Manager, Security Admin, or CISO role.' });
+        }
+        const body = await readBody(req);
+        try {
+          const rolledBack = await ruleImprovementService.rollbackSuggestion(risRollbackMatch.id, body.reason, authUser);
+          logSecurityEvent('DETECTION_RULE_IMPROVEMENT_ROLLED_BACK', 'warning', {
+            suggestionId: rolledBack.id,
+            ruleId: rolledBack.rule_id
+          }, req, authUser);
+          return sendJSON(res, 200, rolledBack);
+        } catch (rbErr) {
+          return sendJSON(res, 400, { error: rbErr.message });
+        }
+      }
+
+      /* ── 7. Proactive Security Recommendations Endpoints ── */
+      if (pathname === '/api/recommendations/proactive' && req.method === 'GET') {
+        const filters = {
+          status: parsedUrl.searchParams.get('status'),
+          priority: parsedUrl.searchParams.get('priority'),
+          category: parsedUrl.searchParams.get('category'),
+          include_simulated: parsedUrl.searchParams.get('include_simulated') !== 'false'
+        };
+        const recommendations = proactiveRecommendationService.listRecommendations(filters);
+        return sendJSON(res, 200, { recommendations });
+      }
+
+      if (pathname === '/api/recommendations/proactive/generate' && req.method === 'POST') {
+        if (authUser.role === 'viewer') {
+          return sendJSON(res, 403, { error: 'Access Denied: Viewers cannot trigger recommendation generation.' });
+        }
+        try {
+          const generated = await proactiveRecommendationService.generateRecommendations();
+          return sendJSON(res, 200, {
+            message: `Generated ${generated.length} proactive security recommendation(s).`,
+            generated
+          });
+        } catch (genErr) {
+          return sendJSON(res, 500, { error: genErr.message });
+        }
+      }
+
+      const recMatch = matchRoute('/api/recommendations/proactive/:id', pathname);
+      if (recMatch && req.method === 'GET') {
+        const rec = proactiveRecommendationService.getRecommendation(recMatch.id);
+        if (!rec) return sendJSON(res, 404, { error: `Recommendation not found: ${recMatch.id}` });
+        return sendJSON(res, 200, rec);
+      }
+
+      const recStatusMatch = matchRoute('/api/recommendations/proactive/:id/status', pathname);
+      if (recStatusMatch && req.method === 'PATCH') {
+        if (authUser.role === 'viewer') {
+          return sendJSON(res, 403, { error: 'Access Denied: Viewers cannot update recommendation status.' });
+        }
+        const body = await readBody(req);
+        try {
+          const updated = proactiveRecommendationService.updateStatus(recStatusMatch.id, body, authUser);
+          return sendJSON(res, 200, updated);
+        } catch (recErr) {
+          return sendJSON(res, 400, { error: recErr.message });
+        }
+      }
+
+      const recAcceptMatch = matchRoute('/api/recommendations/proactive/:id/accept', pathname);
+      if (recAcceptMatch && req.method === 'POST') {
+        if (authUser.role === 'viewer') {
+          return sendJSON(res, 403, { error: 'Access Denied: Viewers cannot accept recommendations.' });
+        }
+        try {
+          const result = await proactiveRecommendationService.acceptAndCreateRemediation(recAcceptMatch.id, authUser);
+          return sendJSON(res, 200, result);
+        } catch (accErr) {
+          return sendJSON(res, 400, { error: accErr.message });
+        }
+      }
+
+      /* ── 8. Data Quality & Analytics Reliability Endpoint ── */
+      if (pathname === '/api/anticipation/data-quality' && req.method === 'GET') {
+        try {
+          const audit = await dataQualityService.runAudit();
+          return sendJSON(res, 200, audit);
+        } catch (audErr) {
+          return sendJSON(res, 500, { error: audErr.message });
+        }
       }
 
       /* ── POST /api/auth/profile (Protected - Role mutation prohibited) ── */

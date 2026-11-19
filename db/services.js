@@ -21,6 +21,13 @@ const { SoarExecutionEngine } = require('../engine/soarExecutionEngine');
 const { VerificationEngine } = require('../engine/verificationEngine');
 const { PlaybookEngine } = require('../engine/playbookEngine');
 const { RemediationManager } = require('../engine/remediationManager');
+const { ThreatAnticipationEngine } = require('../engine/threatAnticipationEngine');
+const { HistoricalAnalyticsEngine } = require('../engine/historicalAnalyticsEngine');
+const { AttackPathEngine } = require('../engine/attackPathEngine');
+const { PredictiveAnalyticsEngine } = require('../engine/predictiveAnalyticsEngine');
+const { ContinuousLearningEngine } = require('../engine/continuousLearningEngine');
+const { ProactiveRecommendationEngine } = require('../engine/proactiveRecommendationEngine');
+const { DataQualityEngine } = require('../engine/dataQualityEngine');
 
 // ── Dashboard Service ──
 const dashboardService = {
@@ -1236,6 +1243,180 @@ const watchlistService = {
   }
 };
 
+// ── Phase 6 Services ──
+
+const anticipationService = {
+  scanWarnings() {
+    const db = getDatabase();
+    const engine = new ThreatAnticipationEngine(db);
+    return engine.scanAndGenerateWarnings();
+  },
+
+  listWarnings(filters = {}) {
+    const db = getDatabase();
+    const engine = new ThreatAnticipationEngine(db);
+    return engine.getWarnings(filters);
+  },
+
+  getWarning(id) {
+    const db = getDatabase();
+    const engine = new ThreatAnticipationEngine(db);
+    return engine.getWarningById(id);
+  },
+
+  updateWarningStatus(id, updateData, user) {
+    const db = getDatabase();
+    const engine = new ThreatAnticipationEngine(db);
+    return engine.updateWarningStatus(id, updateData, user);
+  },
+
+  getMetrics() {
+    const db = getDatabase();
+    const engine = new ThreatAnticipationEngine(db);
+    return engine.getMetrics();
+  }
+};
+
+const trendService = {
+  getTrends(options = {}) {
+    const db = getDatabase();
+    const engine = new HistoricalAnalyticsEngine(db);
+    return engine.getSecurityTrends(options);
+  }
+};
+
+const attackPathService = {
+  getAttackPaths(options = {}) {
+    const db = getDatabase();
+    const engine = new AttackPathEngine(db);
+    return engine.generateAttackPathGraph(options);
+  }
+};
+
+const predictionService = {
+  generateForecasts(options = {}) {
+    const db = getDatabase();
+    const engine = new PredictiveAnalyticsEngine(db);
+    return engine.generateForecasts(options);
+  },
+
+  getForecasts(filters = {}) {
+    const db = getDatabase();
+    const engine = new PredictiveAnalyticsEngine(db);
+    return engine.getForecasts(filters);
+  }
+};
+
+const feedbackService = {
+  submitFeedback(data, user) {
+    const db = getDatabase();
+    const engine = new ContinuousLearningEngine(db);
+    return engine.submitFeedback(data, user);
+  },
+
+  listFeedback(filters = {}) {
+    const db = getDatabase();
+    const engine = new ContinuousLearningEngine(db);
+    return engine.listFeedback(filters);
+  },
+
+  getFeedback(id) {
+    const db = getDatabase();
+    const engine = new ContinuousLearningEngine(db);
+    return engine.getFeedbackById(id);
+  },
+
+  reviewFeedback(id, updateData, user) {
+    const db = getDatabase();
+    const engine = new ContinuousLearningEngine(db);
+    return engine.reviewFeedback(id, updateData, user);
+  }
+};
+
+const ruleImprovementService = {
+  createSuggestion(data, user) {
+    const db = getDatabase();
+    const engine = new ContinuousLearningEngine(db);
+    return engine.createSuggestion(data, user);
+  },
+
+  listSuggestions(filters = {}) {
+    const db = getDatabase();
+    const engine = new ContinuousLearningEngine(db);
+    return engine.listSuggestions(filters);
+  },
+
+  getSuggestion(id) {
+    const db = getDatabase();
+    const engine = new ContinuousLearningEngine(db);
+    return engine.getSuggestionById(id);
+  },
+
+  simulateReplay(id, options = {}) {
+    const db = getDatabase();
+    const engine = new ContinuousLearningEngine(db);
+    return engine.simulateRuleReplay(id, options);
+  },
+
+  reviewSuggestion(id, updateData, user) {
+    const db = getDatabase();
+    const engine = new ContinuousLearningEngine(db);
+    return engine.reviewSuggestion(id, updateData, user);
+  },
+
+  publishSuggestion(id, user) {
+    const db = getDatabase();
+    const engine = new ContinuousLearningEngine(db);
+    return engine.publishSuggestion(id, user);
+  },
+
+  rollbackSuggestion(id, reason, user) {
+    const db = getDatabase();
+    const engine = new ContinuousLearningEngine(db);
+    return engine.rollbackSuggestion(id, reason, user);
+  }
+};
+
+const proactiveRecommendationService = {
+  generateRecommendations() {
+    const db = getDatabase();
+    const engine = new ProactiveRecommendationEngine(db);
+    return engine.generateProactiveRecommendations();
+  },
+
+  listRecommendations(filters = {}) {
+    const db = getDatabase();
+    const engine = new ProactiveRecommendationEngine(db);
+    return engine.listRecommendations(filters);
+  },
+
+  getRecommendation(id) {
+    const db = getDatabase();
+    const engine = new ProactiveRecommendationEngine(db);
+    return engine.getRecommendationById(id);
+  },
+
+  updateStatus(id, updateData, user) {
+    const db = getDatabase();
+    const engine = new ProactiveRecommendationEngine(db);
+    return engine.updateRecommendationStatus(id, updateData, user);
+  },
+
+  acceptAndCreateRemediation(id, user) {
+    const db = getDatabase();
+    const engine = new ProactiveRecommendationEngine(db);
+    return engine.acceptAndCreateRemediation(id, user);
+  }
+};
+
+const dataQualityService = {
+  runAudit() {
+    const db = getDatabase();
+    const engine = new DataQualityEngine(db);
+    return engine.runAudit();
+  }
+};
+
 module.exports = {
   dashboardService,
   threatService,
@@ -1258,5 +1439,13 @@ module.exports = {
   responseService,
   playbookService,
   remediationService,
-  watchlistService
+  watchlistService,
+  anticipationService,
+  trendService,
+  attackPathService,
+  predictionService,
+  feedbackService,
+  ruleImprovementService,
+  proactiveRecommendationService,
+  dataQualityService
 };

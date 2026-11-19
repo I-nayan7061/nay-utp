@@ -48,6 +48,11 @@
       <span class="nav-badge" id="feed-badge">!</span>
     </button>
 
+    <button type="button" class="nav-item" data-module="anticipation" data-tooltip="Threat Anticipation" aria-label="Threat Anticipation & Analytics">
+      <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+      <span class="nav-label">Threat Anticipation</span>
+    </button>
+
     <button type="button" class="nav-item" data-module="detection" data-tooltip="Detection" aria-label="Detection Engine">
       <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
       <span class="nav-label">Detection Engine</span>
@@ -313,6 +318,90 @@
         </div>
 
         <div id="threat-pager" class="threat-pager-wrap"></div>
+      </div>
+    </section>
+
+    <!-- ── MODULE: THREAT ANTICIPATION & ANALYTICS ── -->
+    <section class="module-section" id="module-anticipation" aria-label="Threat Anticipation & Predictive Security Analytics">
+      <div class="section-hdr mb-5" style="display:flex; justify-content:space-between; align-items:flex-start;">
+        <div>
+          <h2 class="section-title">🔮 Threat Anticipation & Predictive Analytics</h2>
+          <p class="section-desc">Early warning indicators, multi-hop exposure paths, explainable statistical forecasting & continuous learning.</p>
+        </div>
+        <div style="display:flex; gap:8px;">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="window.NAY.anticipation.loadDashboard()">🔄 Refresh</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="window.NAY.anticipation.triggerScan()">🔍 Scan Threat Horizon</button>
+        </div>
+      </div>
+
+      <!-- Anticipation Metrics Cards -->
+      <div class="kpi-grid mb-6" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:14px;">
+        <div class="kpi-card" style="background:#0f172a; border:1px solid #1e293b; padding:16px; border-radius:10px;">
+          <div class="kpi-label text-secondary" style="font-size:0.8rem;">ACTIVE WARNINGS</div>
+          <div class="kpi-value font-mono" id="anticipation-metric-warnings" style="font-size:1.6rem; font-weight:700; color:#38bdf8;">-</div>
+          <div class="kpi-sub" style="font-size:0.75rem; color:#64748b;">Early threat signals</div>
+        </div>
+        <div class="kpi-card" style="background:#1e1b12; border:1px solid #f59e0b; padding:16px; border-radius:10px;">
+          <div class="kpi-label text-secondary" style="font-size:0.8rem; color:#f59e0b;">CRITICAL THREATS</div>
+          <div class="kpi-value font-mono" id="anticipation-metric-critical" style="font-size:1.6rem; font-weight:700; color:#fbbf24;">-</div>
+          <div class="kpi-sub" style="font-size:0.75rem; color:#94a3b8;">High impact horizon</div>
+        </div>
+        <div class="kpi-card" style="background:#1a0f0f; border:1px solid #ef4444; padding:16px; border-radius:10px;">
+          <div class="kpi-label text-secondary" style="font-size:0.8rem; color:#ef4444;">ACTION REQUIRED</div>
+          <div class="kpi-value font-mono" id="anticipation-metric-action" style="font-size:1.6rem; font-weight:700; color:#ef4444;">-</div>
+          <div class="kpi-sub" style="font-size:0.75rem; color:#94a3b8;">Urgent mitigation</div>
+        </div>
+        <div class="kpi-card" style="background:#0f172a; border:1px solid #1e293b; padding:16px; border-radius:10px;">
+          <div class="kpi-label text-secondary" style="font-size:0.8rem;">ANALYTICS RELIABILITY</div>
+          <div class="kpi-value font-mono" id="anticipation-metric-quality" style="font-size:1.6rem; font-weight:700; color:#10b981;">-</div>
+          <div class="kpi-sub" style="font-size:0.75rem; color:#64748b;">Data quality audited</div>
+        </div>
+      </div>
+
+      <!-- Navigation Tabs -->
+      <div style="display:flex; border-bottom:1px solid #1e293b; margin-bottom:20px; gap:20px; overflow-x:auto;">
+        <button type="button" class="tab-btn tab-anticipation active" data-tab="outlook" onclick="window.NAY.anticipation.setTab('outlook')" style="background:none; border:none; padding:10px 4px; font-weight:600; color:#38bdf8; border-bottom:2px solid #38bdf8; cursor:pointer;">1. Threat Outlook</button>
+        <button type="button" class="tab-btn tab-anticipation" data-tab="trends" onclick="window.NAY.anticipation.setTab('trends')" style="background:none; border:none; padding:10px 4px; font-weight:600; color:#94a3b8; cursor:pointer;">2. Historical Trends</button>
+        <button type="button" class="tab-btn tab-anticipation" data-tab="exposure" onclick="window.NAY.anticipation.setTab('exposure')" style="background:none; border:none; padding:10px 4px; font-weight:600; color:#94a3b8; cursor:pointer;">3. Exposure & Attack Paths</button>
+        <button type="button" class="tab-btn tab-anticipation" data-tab="predictive" onclick="window.NAY.anticipation.setTab('predictive')" style="background:none; border:none; padding:10px 4px; font-weight:600; color:#94a3b8; cursor:pointer;">4. Predictive Analytics</button>
+        <button type="button" class="tab-btn tab-anticipation" data-tab="learning" onclick="window.NAY.anticipation.setTab('learning')" style="background:none; border:none; padding:10px 4px; font-weight:600; color:#94a3b8; cursor:pointer;">5. Continuous Learning</button>
+        <button type="button" class="tab-btn tab-anticipation" data-tab="recommendations" onclick="window.NAY.anticipation.setTab('recommendations')" style="background:none; border:none; padding:10px 4px; font-weight:600; color:#94a3b8; cursor:pointer;">6. Proactive Recommendations</button>
+      </div>
+
+      <!-- Tab Panes -->
+      <div class="pane-anticipation active" id="pane-anticipation-outlook">
+        <div id="anticipation-outlook-list">
+          <div class="loading-spinner">Loading threat anticipation warnings...</div>
+        </div>
+      </div>
+
+      <div class="pane-anticipation" id="pane-anticipation-trends" style="display:none;">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <h4 class="m-0">Security Analytics & Historical Trends</h4>
+          <div class="btn-group">
+            <button class="btn btn-sm btn-outline-secondary btn-trend-filter" data-filter="last_24h" onclick="window.NAY.anticipation.setTimeFilter('last_24h')">24h</button>
+            <button class="btn btn-sm btn-outline-secondary btn-trend-filter" data-filter="last_7d" onclick="window.NAY.anticipation.setTimeFilter('last_7d')">7d</button>
+            <button class="btn btn-sm btn-outline-secondary btn-trend-filter active" data-filter="last_30d" onclick="window.NAY.anticipation.setTimeFilter('last_30d')">30d</button>
+            <button class="btn btn-sm btn-outline-secondary btn-trend-filter" data-filter="last_90d" onclick="window.NAY.anticipation.setTimeFilter('last_90d')">90d</button>
+          </div>
+        </div>
+        <div id="anticipation-trends-view"></div>
+      </div>
+
+      <div class="pane-anticipation" id="pane-anticipation-exposure" style="display:none;">
+        <div id="anticipation-exposure-view"></div>
+      </div>
+
+      <div class="pane-anticipation" id="pane-anticipation-predictive" style="display:none;">
+        <div id="anticipation-predictive-view"></div>
+      </div>
+
+      <div class="pane-anticipation" id="pane-anticipation-learning" style="display:none;">
+        <div id="anticipation-learning-view"></div>
+      </div>
+
+      <div class="pane-anticipation" id="pane-anticipation-recommendations" style="display:none;">
+        <div id="anticipation-recommendations-view"></div>
       </div>
     </section>
 
@@ -1055,6 +1144,7 @@
 <!-- 3. Feature modules (register module:activate listeners) -->
 <script src="assets/js/overview.js"></script>
 <script src="assets/js/threat-feed.js"></script>
+<script src="assets/js/anticipation-module.js"></script>
 <script src="assets/js/detection.js"></script>
 <script src="assets/js/assets-module.js"></script>
 <script src="assets/js/soar-module.js"></script>

@@ -28,6 +28,13 @@ const soarExecutionEngine = require('./soarExecutionEngine');
 const verificationEngine = require('./verificationEngine');
 const playbookEngine = require('./playbookEngine');
 const remediationManager = require('./remediationManager');
+const { ThreatAnticipationEngine } = require('./threatAnticipationEngine');
+const { HistoricalAnalyticsEngine } = require('./historicalAnalyticsEngine');
+const { AttackPathEngine } = require('./attackPathEngine');
+const { PredictiveAnalyticsEngine } = require('./predictiveAnalyticsEngine');
+const { ContinuousLearningEngine } = require('./continuousLearningEngine');
+const { ProactiveRecommendationEngine } = require('./proactiveRecommendationEngine');
+const { DataQualityEngine } = require('./dataQualityEngine');
 
 /**
  * High-level orchestration pipeline for ingesting security events:
@@ -184,5 +191,12 @@ module.exports = {
   verificationEngine,
   playbookEngine,
   remediationManager,
+  ThreatAnticipationEngine,
+  HistoricalAnalyticsEngine,
+  AttackPathEngine,
+  PredictiveAnalyticsEngine,
+  ContinuousLearningEngine,
+  ProactiveRecommendationEngine,
+  DataQualityEngine,
   processEventPipeline
 };

@@ -100,6 +100,7 @@ window.NAY = window.NAY || {};
   var MODULE_TITLES = {
     overview:       'Overview',
     'threat-feed':  'Threat Intelligence Feed',
+    anticipation:   'Threat Anticipation & Analytics',
     detection:      'Detection Engine',
     incidents:      'Incident Management',
     assets:         'Asset Visibility',

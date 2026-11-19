@@ -501,6 +501,93 @@ CREATE TABLE IF NOT EXISTS security_watchlists (
 );
 
 -- =====================================================================
+-- Phase 6: Threat Anticipation, Continuous Learning & Predictive Analytics
+-- =====================================================================
+
+-- 21. Early Warning Signals (Emerging indicators, attack patterns & exposure risks)
+CREATE TABLE IF NOT EXISTS early_warnings (
+  id TEXT PRIMARY KEY,
+  category TEXT NOT NULL,           -- emerging_indicator, attack_pattern, exposure_risk, control_failure
+  title TEXT NOT NULL,
+  description TEXT NOT NULL,
+  affected_entity_type TEXT NOT NULL, -- asset, ip, domain, account, rule, service, global
+  affected_entity_id TEXT NOT NULL,
+  detection_window TEXT NOT NULL DEFAULT 'last_24h',
+  confidence_level REAL NOT NULL DEFAULT 0.75, -- 0.0 to 1.0
+  potential_impact TEXT NOT NULL DEFAULT 'MEDIUM', -- LOW, MEDIUM, HIGH, CRITICAL
+  evidence_json TEXT,               -- JSON array of supporting event IDs, alert IDs, CVEs
+  reasoning TEXT NOT NULL,          -- Distinguishes observed evidence, inferred patterns & hypothetical future risks
+  recommended_preventive_action TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'NEW', -- NEW, UNDER_REVIEW, CONFIRMED, DISMISSED, ACTION_REQUIRED, RESOLVED
+  reviewed_by TEXT,
+  reviewed_at TEXT,
+  resolution_notes TEXT,
+  is_simulated INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 22. Predictive Forecasts (Explainable statistical baselines: EMA, Frequency, Z-Score)
+CREATE TABLE IF NOT EXISTS predictive_forecasts (
+  id TEXT PRIMARY KEY,
+  category TEXT NOT NULL,           -- incident_frequency, alert_surge, targeted_asset_risk, remediation_backlog, attack_recurrence
+  target_entity TEXT NOT NULL,      -- global_platform, asset ID, rule ID, incident category
+  horizon TEXT NOT NULL,            -- next_24h, next_7d, next_30d
+  data_period_used TEXT NOT NULL,   -- historical_24h, historical_7d, historical_30d, historical_90d
+  method TEXT NOT NULL,             -- exponential_moving_average, frequency_outlier_zscore, linear_trend, poisson_recurrence
+  supporting_features_json TEXT,    -- Input features and observations
+  forecast_value REAL,              -- Projected metric value
+  baseline_value REAL,              -- Baseline historical average
+  confidence_interval_low REAL,
+  confidence_interval_high REAL,
+  confidence_score REAL NOT NULL DEFAULT 0.80, -- 0.0 to 1.0
+  explanation TEXT NOT NULL,        -- Human-auditable explanation
+  recommended_action TEXT,
+  model_version TEXT NOT NULL DEFAULT 'v1.0-statistical-baseline',
+  is_insufficient_data INTEGER NOT NULL DEFAULT 0,
+  is_simulated INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 23. Continuous Learning & Analyst Feedback Loop
+CREATE TABLE IF NOT EXISTS analyst_feedback (
+  id TEXT PRIMARY KEY,
+  target_type TEXT NOT NULL,        -- alert, incident, prediction, early_warning, remediation
+  target_id TEXT NOT NULL,
+  analyst_id TEXT NOT NULL,
+  analyst_email TEXT NOT NULL,
+  feedback_category TEXT NOT NULL,  -- true_positive, false_positive, benign_activity, duplicate_alert, incorrect_severity, incorrect_indicator_classification, incomplete_evidence, incorrect_asset_association, successful_remediation, failed_remediation
+  original_assessment_json TEXT,
+  updated_assessment_json TEXT,
+  explanation TEXT NOT NULL,
+  evidence_references_json TEXT,
+  review_status TEXT NOT NULL DEFAULT 'PENDING', -- PENDING, APPROVED, REJECTED, IMPLEMENTED
+  reviewed_by TEXT,
+  reviewed_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 24. Detection Rule Improvement Suggestions (Governed Review & Versioning)
+CREATE TABLE IF NOT EXISTS rule_improvement_suggestions (
+  id TEXT PRIMARY KEY,
+  rule_id TEXT NOT NULL REFERENCES detection_rules(id) ON DELETE CASCADE,
+  suggested_modification_type TEXT NOT NULL, -- adjust_threshold, add_condition, add_correlation, modify_time_window, improve_grouping, add_asset_criticality, add_ti_enrichment
+  suggested_changes_json TEXT NOT NULL,      -- Full structured proposed rule schema diff
+  reason TEXT NOT NULL,                      -- Why the change was suggested (e.g., 40% false-positive rate)
+  supporting_evidence_json TEXT,
+  expected_benefit TEXT NOT NULL,
+  potential_side_effects TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'DRAFT',      -- DRAFT, REVIEW, APPROVED, REJECTED, PUBLISHED, ROLLED_BACK
+  reviewer_id TEXT,
+  reviewer_email TEXT,
+  reviewed_at TEXT,
+  version_history_json TEXT,
+  historical_replay_results_json TEXT,       -- Performance when evaluated against historical security events
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- =====================================================================
 -- Performance & Query Optimization Indexes
 -- =====================================================================
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
@@ -518,3 +605,9 @@ CREATE INDEX IF NOT EXISTS idx_incident_comments_inc ON incident_comments(incide
 CREATE INDEX IF NOT EXISTS idx_notifications_read ON notifications(is_read);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at);
 CREATE INDEX IF NOT EXISTS idx_response_actions_target ON response_actions(target);
+CREATE INDEX IF NOT EXISTS idx_early_warnings_status ON early_warnings(status);
+CREATE INDEX IF NOT EXISTS idx_early_warnings_category ON early_warnings(category);
+CREATE INDEX IF NOT EXISTS idx_predictive_forecasts_category ON predictive_forecasts(category);
+CREATE INDEX IF NOT EXISTS idx_analyst_feedback_target ON analyst_feedback(target_id);
+CREATE INDEX IF NOT EXISTS idx_rule_improvement_rule ON rule_improvement_suggestions(rule_id);
+CREATE INDEX IF NOT EXISTS idx_rule_improvement_status ON rule_improvement_suggestions(status);

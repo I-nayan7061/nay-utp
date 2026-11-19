@@ -56,6 +56,9 @@ function getDatabase(dbFilePath = DB_PATH) {
   // Ensure Phase 5 SOAR Playbooks, Approvals & Remediation
   ensurePhase5Schema(db);
 
+  // Ensure Phase 6 Threat Anticipation, Continuous Learning & Predictive Analytics
+  ensurePhase6Schema(db);
+
   // Seed baseline roles & permissions
   seedRolesAndPermissions(db);
 
@@ -777,6 +780,294 @@ function seedRolesAndPermissions(db) {
       insertRolePerm.run(rId, pId);
     }
   }
+}
+
+function ensurePhase6Schema(db) {
+  function getColumns(table) {
+    try {
+      return db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
+    } catch (_) {
+      return [];
+    }
+  }
+
+  // 0. Column updates for security_events, security_alerts, incidents
+  const seCols = getColumns('security_events');
+  if (seCols.length > 0 && !seCols.includes('is_simulated')) {
+    db.exec("ALTER TABLE security_events ADD COLUMN is_simulated INTEGER DEFAULT 0;");
+    try { db.exec("UPDATE security_events SET is_simulated = 1 WHERE source = 'simulated';"); } catch (_) {}
+  }
+
+  const saCols = getColumns('security_alerts');
+  if (saCols.length > 0 && !saCols.includes('is_simulated')) {
+    db.exec("ALTER TABLE security_alerts ADD COLUMN is_simulated INTEGER DEFAULT 0;");
+  }
+
+  const incCols = getColumns('incidents');
+  if (incCols.length > 0 && !incCols.includes('is_simulated')) {
+    db.exec("ALTER TABLE incidents ADD COLUMN is_simulated INTEGER DEFAULT 0;");
+  }
+
+  const assetCols = getColumns('assets');
+  if (assetCols.length > 0 && !assetCols.includes('is_internet_facing')) {
+    db.exec("ALTER TABLE assets ADD COLUMN is_internet_facing INTEGER DEFAULT 0;");
+    try {
+      db.exec("UPDATE assets SET is_internet_facing = 1 WHERE name LIKE '%web%' OR name LIKE '%gateway%' OR ip LIKE '10.0.1.%' OR type = 'cloud';");
+    } catch (_) {}
+  }
+
+  // 1. Column updates for threat_relationships
+  const trCols = getColumns('threat_relationships');
+  if (trCols.length > 0) {
+    if (!trCols.includes('is_inferred')) db.exec("ALTER TABLE threat_relationships ADD COLUMN is_inferred INTEGER DEFAULT 0;");
+    if (!trCols.includes('source_of_information')) db.exec("ALTER TABLE threat_relationships ADD COLUMN source_of_information TEXT DEFAULT 'SENTIQ Core Engine';");
+    if (!trCols.includes('observation_timestamp')) db.exec("ALTER TABLE threat_relationships ADD COLUMN observation_timestamp TEXT;");
+  }
+
+  // 2. Column updates for security_recommendations
+  const srCols = getColumns('security_recommendations');
+  if (srCols.length > 0) {
+    if (!srCols.includes('warning_id')) db.exec("ALTER TABLE security_recommendations ADD COLUMN warning_id TEXT;");
+    if (!srCols.includes('prediction_id')) db.exec("ALTER TABLE security_recommendations ADD COLUMN prediction_id TEXT;");
+    if (!srCols.includes('remediation_id')) db.exec("ALTER TABLE security_recommendations ADD COLUMN remediation_id TEXT;");
+    if (!srCols.includes('deadline')) db.exec("ALTER TABLE security_recommendations ADD COLUMN deadline TEXT;");
+    if (!srCols.includes('suggested_owner')) db.exec("ALTER TABLE security_recommendations ADD COLUMN suggested_owner TEXT DEFAULT 'SOC Operations';");
+  }
+
+  // 3. Create Phase 6 Tables
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS early_warnings (
+      id TEXT PRIMARY KEY,
+      category TEXT NOT NULL,           -- emerging_indicator, attack_pattern, exposure_risk, control_failure
+      title TEXT NOT NULL,
+      description TEXT NOT NULL,
+      affected_entity_type TEXT NOT NULL, -- asset, ip, domain, account, rule, service, global
+      affected_entity_id TEXT NOT NULL,
+      detection_window TEXT NOT NULL DEFAULT 'last_24h',
+      confidence_level REAL NOT NULL DEFAULT 0.75,
+      potential_impact TEXT NOT NULL DEFAULT 'MEDIUM',
+      evidence_json TEXT,
+      reasoning TEXT NOT NULL,
+      recommended_preventive_action TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'NEW', -- NEW, UNDER_REVIEW, CONFIRMED, DISMISSED, ACTION_REQUIRED, RESOLVED
+      reviewed_by TEXT,
+      reviewed_at TEXT,
+      resolution_notes TEXT,
+      is_simulated INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS predictive_forecasts (
+      id TEXT PRIMARY KEY,
+      category TEXT NOT NULL,           -- incident_frequency, alert_surge, targeted_asset_risk, remediation_backlog, attack_recurrence
+      target_entity TEXT NOT NULL,
+      horizon TEXT NOT NULL,            -- next_24h, next_7d, next_30d
+      data_period_used TEXT NOT NULL,   -- historical_24h, historical_7d, historical_30d, historical_90d
+      method TEXT NOT NULL,             -- exponential_moving_average, frequency_outlier_zscore, linear_trend, poisson_recurrence
+      supporting_features_json TEXT,
+      forecast_value REAL,
+      baseline_value REAL,
+      confidence_interval_low REAL,
+      confidence_interval_high REAL,
+      confidence_score REAL NOT NULL DEFAULT 0.80,
+      explanation TEXT NOT NULL,
+      recommended_action TEXT,
+      model_version TEXT NOT NULL DEFAULT 'v1.0-statistical-baseline',
+      is_insufficient_data INTEGER NOT NULL DEFAULT 0,
+      is_simulated INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS analyst_feedback (
+      id TEXT PRIMARY KEY,
+      target_type TEXT NOT NULL,        -- alert, incident, prediction, early_warning, remediation
+      target_id TEXT NOT NULL,
+      analyst_id TEXT NOT NULL,
+      analyst_email TEXT NOT NULL,
+      feedback_category TEXT NOT NULL,  -- true_positive, false_positive, benign_activity, duplicate_alert, incorrect_severity, incorrect_indicator_classification, incomplete_evidence, incorrect_asset_association, successful_remediation, failed_remediation
+      original_assessment_json TEXT,
+      updated_assessment_json TEXT,
+      explanation TEXT NOT NULL,
+      evidence_references_json TEXT,
+      review_status TEXT NOT NULL DEFAULT 'PENDING', -- PENDING, APPROVED, REJECTED, IMPLEMENTED
+      reviewed_by TEXT,
+      reviewed_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS rule_improvement_suggestions (
+      id TEXT PRIMARY KEY,
+      rule_id TEXT NOT NULL REFERENCES detection_rules(id) ON DELETE CASCADE,
+      suggested_modification_type TEXT NOT NULL, -- adjust_threshold, add_condition, add_correlation, modify_time_window, improve_grouping, add_asset_criticality, add_ti_enrichment
+      suggested_changes_json TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      supporting_evidence_json TEXT,
+      expected_benefit TEXT NOT NULL,
+      potential_side_effects TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'DRAFT',      -- DRAFT, REVIEW, APPROVED, REJECTED, PUBLISHED, ROLLED_BACK
+      reviewer_id TEXT,
+      reviewer_email TEXT,
+      reviewed_at TEXT,
+      version_history_json TEXT,
+      historical_replay_results_json TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_early_warnings_status ON early_warnings(status);
+    CREATE INDEX IF NOT EXISTS idx_early_warnings_category ON early_warnings(category);
+    CREATE INDEX IF NOT EXISTS idx_predictive_forecasts_cat ON predictive_forecasts(category);
+    CREATE INDEX IF NOT EXISTS idx_analyst_feedback_target ON analyst_feedback(target_id);
+    CREATE INDEX IF NOT EXISTS idx_rule_improvement_rule ON rule_improvement_suggestions(rule_id);
+    CREATE INDEX IF NOT EXISTS idx_rule_improvement_status ON rule_improvement_suggestions(status);
+  `);
+
+  // 4. Seed demonstration data
+  seedPhase6DemonstrationData(db);
+}
+
+function seedPhase6DemonstrationData(db) {
+  try {
+    const ewCount = db.prepare('SELECT COUNT(*) AS count FROM early_warnings').get().count;
+    if (ewCount === 0) {
+      const insEW = db.prepare(`
+        INSERT INTO early_warnings (
+          id, category, title, description, affected_entity_type, affected_entity_id,
+          detection_window, confidence_level, potential_impact, evidence_json, reasoning,
+          recommended_preventive_action, status, is_simulated, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, datetime('now'), datetime('now'))
+      `);
+
+      insEW.run(
+        'ew-001',
+        'emerging_indicator',
+        'Emerging C2 Infrastructure: Repeated Beaconing Observed',
+        'Telemetry indicates recurring HTTPS beaconing to newly registered external IP 194.26.29.112 matching Cobalt Strike malleable profile.',
+        'ip',
+        '194.26.29.112',
+        'last_24h',
+        0.88,
+        'HIGH',
+        JSON.stringify({ indicator: '194.26.29.112', event_count: 14, affected_assets: ['asset-ws-04', 'asset-web-01'] }),
+        '[OBSERVED EVIDENCE]: 14 outbound connections recorded from port 49152 to 194.26.29.112:443. [INFERRED PATTERN]: Uniform 60s jitter interval matches known C2 profile. [HYPOTHETICAL RISK]: Potential staged exfiltration or secondary payload staging.',
+        'Proactively add 194.26.29.112 to perimeter firewall blocklist and inspect asset-ws-04 process tree.',
+        'NEW'
+      );
+
+      insEW.run(
+        'ew-002',
+        'exposure_risk',
+        'Perimeter Exposure: Unpatched Known Exploited Vulnerability',
+        'Asset PROD-WEB01 hosts vulnerable Citrix SSO service vulnerable to CVE-2023-3519 with high EPSS probability (0.78).',
+        'asset',
+        'asset-web-01',
+        'last_7d',
+        0.95,
+        'CRITICAL',
+        JSON.stringify({ asset_id: 'asset-web-01', cve_id: 'CVE-2023-3519', cvss: 9.8, cisa_kev: true }),
+        '[OBSERVED EVIDENCE]: Port 443 exposed to WAN; service banner identifies vulnerable NetScaler 13.0 build. [INFERRED PATTERN]: CISA KEV active exploitation reports widespread automated exploitation. [HYPOTHETICAL RISK]: Pre-authentication unauthenticated remote code execution leading to network bridge compromise.',
+        'Expedite deployment of hotfix or enforce perimeter client certificate validation.',
+        'ACTION_REQUIRED'
+      );
+
+      insEW.run(
+        'ew-003',
+        'attack_pattern',
+        'Distributed Credential Spray Pattern Detected',
+        'Observed 8 failed authentication attempts across 4 accounts from subnet 185.220.101.0/24 within a 15-minute sliding window.',
+        'account',
+        'demo-analyst',
+        'last_24h',
+        0.82,
+        'MEDIUM',
+        JSON.stringify({ source_subnet: '185.220.101.0/24', targeted_accounts: ['demo-analyst', 'demo-soc-manager', 'admin'], rule_id: 'CR-001' }),
+        '[OBSERVED EVIDENCE]: Authentication failure logs from Windows Security Event ID 4625. [INFERRED PATTERN]: Rotating IP addresses indicate automated spray tool bypassing single-IP lockouts. [HYPOTHETICAL RISK]: Account takeover and unauthorized lateral privilege escalation.',
+        'Enforce mandatory MFA step-up challenge and temporarily throttle external logins from source ASN.',
+        'UNDER_REVIEW'
+      );
+    }
+
+    const pfCount = db.prepare('SELECT COUNT(*) AS count FROM predictive_forecasts').get().count;
+    if (pfCount === 0) {
+      const insPF = db.prepare(`
+        INSERT INTO predictive_forecasts (
+          id, category, target_entity, horizon, data_period_used, method,
+          supporting_features_json, forecast_value, baseline_value,
+          confidence_interval_low, confidence_interval_high, confidence_score,
+          explanation, recommended_action, model_version, is_insufficient_data, is_simulated, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, datetime('now'))
+      `);
+
+      insPF.run(
+        'pf-001',
+        'incident_frequency',
+        'global_platform',
+        'next_7d',
+        'historical_30d',
+        'exponential_moving_average',
+        JSON.stringify({ alpha: 0.3, historical_mean_daily: 4.2, recent_3d_mean: 6.8, variance: 1.4 }),
+        7.4,
+        4.2,
+        5.8,
+        9.0,
+        0.84,
+        'Statistical projection based on 30-day Exponential Moving Average (EMA, alpha=0.3) indicates a 76% upward volume trajectory over the next 7 days, driven by elevated brute-force telemetry and scan events.',
+        'Increase Tier-1 SOC shift coverage and review alert threshold suppressions for noisy rules.',
+        'v1.0-statistical-baseline'
+      );
+
+      insPF.run(
+        'pf-002',
+        'targeted_asset_risk',
+        'asset-dc-01',
+        'next_24h',
+        'historical_7d',
+        'frequency_outlier_zscore',
+        JSON.stringify({ z_score: 2.85, baseline_events_per_hour: 12.0, current_events_per_hour: 44.0 }),
+        48.0,
+        12.0,
+        38.0,
+        58.0,
+        0.89,
+        'Z-score anomaly detection (z=2.85, exceeding 99th percentile threshold) projects continued targeting of Active Directory AD-DC01 during the upcoming 24-hour cycle.',
+        'Enable enhanced Sysmon Event ID 1 (Process Creation) and Event ID 3 (Network Connect) logging on AD-DC01.',
+        'v1.0-statistical-baseline'
+      );
+    }
+
+    const risCount = db.prepare('SELECT COUNT(*) AS count FROM rule_improvement_suggestions').get().count;
+    if (risCount === 0) {
+      const sampleRule = db.prepare('SELECT id, name FROM detection_rules LIMIT 1').get();
+      const targetRuleId = sampleRule ? sampleRule.id : 'rule-1';
+      const targetRuleName = sampleRule ? sampleRule.name : 'Brute Force Login Attempt';
+
+      const insRIS = db.prepare(`
+        INSERT INTO rule_improvement_suggestions (
+          id, rule_id, suggested_modification_type, suggested_changes_json, reason,
+          supporting_evidence_json, expected_benefit, potential_side_effects, status,
+          version_history_json, historical_replay_results_json, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'REVIEW', ?, ?, datetime('now'), datetime('now'))
+      `);
+
+      insRIS.run(
+        'ris-001',
+        targetRuleId,
+        'adjust_threshold',
+        JSON.stringify({
+          original_rule: { id: targetRuleId, name: targetRuleName },
+          proposed_threshold: 'Increase failure threshold from 3 to 5 attempts within 10m',
+          rationale: 'Exclude benign transient user typos while preserving brute-force detection'
+        }),
+        'Analyst feedback reports 38% false-positive rate on ' + targetRuleName + ' due to occasional user password typos.',
+        JSON.stringify({ false_positive_feedback_count: 5, total_matches: 13, analyst_ids: ['demo-analyst'] }),
+        'Reduces alert volume on ' + targetRuleName + ' by approximately 38% while preserving detection of persistent spray attacks.',
+        'May slightly delay notification of slow, low-volume targeted brute-force attacks.',
+        JSON.stringify([{ version: '1.0', author: 'Continuous Learning Engine', date: new Date().toISOString() }]),
+        JSON.stringify({ historical_events_tested: 409, alerts_generated_baseline: 13, alerts_with_suggestion: 8, noise_reduction_pct: 38.5 })
+      );
+    }
+  } catch (_) {}
 }
 
 /**
