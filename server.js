@@ -744,7 +744,11 @@ const server = http.createServer(async (req, res) => {
 
   // CORS Security: Strict Explicit Origin Allowlist Enforcement
   const reqOrigin = req.headers.origin ? req.headers.origin.trim() : null;
-  const isAllowedOrigin = reqOrigin ? ALLOWED_ORIGINS.includes(reqOrigin.toLowerCase()) : false;
+  const isAllowedOrigin = reqOrigin ? (
+    ALLOWED_ORIGINS.includes(reqOrigin.toLowerCase()) ||
+    reqOrigin.toLowerCase().endsWith('.netlify.app') ||
+    reqOrigin.toLowerCase().endsWith('.onrender.com')
+  ) : false;
 
   if (reqOrigin) {
     if (isAllowedOrigin) {

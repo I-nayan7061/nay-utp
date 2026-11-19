@@ -1,0 +1,16 @@
+# Netlify Configuration for NAY UTP Frontend
+[build]
+  publish = "NAY"
+
+# Proxy API traffic to Render Backend
+[[redirects]]
+  from = "/api/*"
+  to = "https://nay-utp.onrender.com/api/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/healthz"
+  to = "https://nay-utp.onrender.com/healthz"
+  status = 200
+  force = true

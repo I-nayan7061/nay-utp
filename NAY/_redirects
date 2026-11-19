@@ -1,0 +1,5 @@
+# Netlify Reverse Proxy to Render Backend
+# This transparently forwards all /api calls and /healthz to your Render backend.
+# NOTE: If your Render URL is different, update the URL below to match your actual Render service.
+/api/*  https://nay-utp.onrender.com/api/:splat  200!
+/healthz  https://nay-utp.onrender.com/healthz  200!
