@@ -1,27 +1,25 @@
 @echo off
+setlocal
 title NAY UTP Localhost Server
 echo ========================================================
 echo   Starting NAY UTP Platform on Localhost...
 echo ========================================================
 
 where node >nul 2>nul
-if %ERRORLEVEL% equ 0 (
-    echo [INFO] Found Node.js. Starting custom server...
-    start http://localhost:3000
-    node server.js
-    goto end
+if %ERRORLEVEL% neq 0 (
+    echo [ERROR] Node.js was not found on PATH.
+    echo Node.js 18+ is required to run the NAY UTP server and SQLite engine.
+    echo Please download and install Node.js from https://nodejs.org/
+    pause
+    exit /b 1
 )
 
-where python >nul 2>nul
-if %ERRORLEVEL% equ 0 (
-    echo [INFO] Node.js not found. Falling back to Python server...
-    start http://localhost:3000
-    python -m http.server 3000 --directory NAY
-    goto end
-)
+echo [INFO] Node.js detected.
+echo [INFO] URL: http://localhost:3000
+echo [INFO] Opening default browser once server is ready...
 
-echo [ERROR] Neither Node.js nor Python was found on PATH.
-echo Please install Node.js or Python to run the localhost server.
-pause
+:: Open browser after 1.5-second delay so server has bound to port 3000
+start "" cmd /c "timeout /t 2 /nobreak >nul & start http://localhost:3000"
 
-:end
+:: Start Node.js backend server
+node server.js

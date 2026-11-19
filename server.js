@@ -2965,6 +2965,18 @@ const server = http.createServer(async (req, res) => {
 });
 
 if (require.main === module) {
+  server.on('error', (err) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`\n======================================================`);
+      console.error(`  ❌ [PORT IN USE] Port ${PORT} is already occupied by another process.`);
+      console.error(`  💡 Please close the running server or run with PORT=${Number(PORT) + 1} node server.js`);
+      console.error(`======================================================\n`);
+      process.exit(1);
+    } else {
+      console.error('Server error:', err);
+    }
+  });
+
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`\n======================================================`);
     console.log(`  🛡️  SENTIQ / NAY UTP — Unified Cyber Defense Platform`);
