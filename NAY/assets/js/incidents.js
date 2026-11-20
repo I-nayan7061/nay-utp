@@ -13,10 +13,11 @@ window.NAY = window.NAY || {};
   function getLocalFallback() {
     try {
       var raw = localStorage.getItem(INCIDENTS_KEY);
-      if (!raw) return [];
-      return JSON.parse(raw);
-    } catch {
-      return [];
+      if (!raw) return (window.NAY && window.NAY.seed && window.NAY.seed.SEED_INCIDENTS) ? window.NAY.seed.SEED_INCIDENTS.slice() : [];
+      var parsed = JSON.parse(raw);
+      return Array.isArray(parsed) && parsed.length > 0 ? parsed : ((window.NAY && window.NAY.seed && window.NAY.seed.SEED_INCIDENTS) ? window.NAY.seed.SEED_INCIDENTS.slice() : []);
+    } catch (_) {
+      return (window.NAY && window.NAY.seed && window.NAY.seed.SEED_INCIDENTS) ? window.NAY.seed.SEED_INCIDENTS.slice() : [];
     }
   }
 

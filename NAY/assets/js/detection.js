@@ -367,11 +367,16 @@ window.NAY = window.NAY || {};
       if (res.ok) {
         var data = await res.json();
         alertsCache = data.alerts || [];
+        if (alertsCache.length === 0) {
+          try { alertsCache = JSON.parse(localStorage.getItem('nay_detection_alerts') || '[]'); } catch (_) {}
+        }
         renderAlerts();
+        return;
       }
-    } catch (_) {
-      renderAlerts();
-    }
+    } catch (_) {}
+
+    try { alertsCache = JSON.parse(localStorage.getItem('nay_detection_alerts') || '[]'); } catch (_) {}
+    renderAlerts();
   }
 
   function renderAlerts() {

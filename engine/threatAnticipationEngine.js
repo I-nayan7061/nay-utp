@@ -317,8 +317,8 @@ class ThreatAnticipationEngine {
     const catRows = this.db.prepare('SELECT category, COUNT(*) as c FROM early_warnings GROUP BY category').all();
     catRows.forEach(r => { byCategory[r.category] = r.c; });
 
-    const criticalCount = this.db.prepare("SELECT COUNT(*) AS c FROM early_warnings WHERE (potential_impact = 'CRITICAL' OR severity = 'CRITICAL') AND status NOT IN ('DISMISSED', 'RESOLVED')").get().c;
-    const highCount = this.db.prepare("SELECT COUNT(*) AS c FROM early_warnings WHERE (potential_impact = 'HIGH' OR severity = 'HIGH') AND status NOT IN ('DISMISSED', 'RESOLVED')").get().c;
+    const criticalCount = this.db.prepare("SELECT COUNT(*) AS c FROM early_warnings WHERE potential_impact = 'CRITICAL' AND status NOT IN ('DISMISSED', 'RESOLVED')").get().c;
+    const highCount = this.db.prepare("SELECT COUNT(*) AS c FROM early_warnings WHERE potential_impact = 'HIGH' AND status NOT IN ('DISMISSED', 'RESOLVED')").get().c;
 
     return {
       total,

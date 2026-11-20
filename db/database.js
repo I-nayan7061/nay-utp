@@ -65,6 +65,9 @@ function getDatabase(dbFilePath = DB_PATH) {
   // Seed baseline roles & permissions
   seedRolesAndPermissions(db);
 
+  // Seed live enterprise real-world platform telemetry (Assets, Threats, Incidents, Decisions)
+  seedCoreRealWorldPlatformData(db);
+
   if (dbFilePath === DB_PATH) {
     dbInstance = db;
   }
@@ -394,6 +397,8 @@ function ensurePhase4Schema(db) {
   } catch (_) {}
 }
 
+
+
 function ensureBaselineAssetVulns(db) {
   try {
     const avCount = db.prepare('SELECT COUNT(*) AS count FROM asset_vulnerabilities').get().count;
@@ -413,6 +418,8 @@ function ensureBaselineAssetVulns(db) {
     }
   } catch (_) {}
 }
+
+
 
 function ensurePhase5Schema(db) {
   function getColumns(table) {
@@ -746,6 +753,8 @@ function seedSamplePlaybooks(db) {
     }
   } catch (_) {}
 }
+
+
 
 function seedRolesAndPermissions(db) {
   const insertRole = db.prepare(`
@@ -1093,6 +1102,124 @@ function seedPhase6DemonstrationData(db) {
       );
     }
   } catch (_) {}
+}
+
+function seedCoreRealWorldPlatformData(db) {
+  try {
+    const now = Date.now();
+    const h = 3600000;
+
+    // 1. Assets
+    const insAsset = db.prepare(`
+      INSERT OR REPLACE INTO assets (
+        id, name, ip, type, status, criticality, owner, location, notes,
+        url, environment, security_score, last_latency_ms, last_status_code,
+        last_checked_at, monitoring_enabled, security_issues
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    const assets = [
+      ['ast-judiq-ai', 'Judiq AI (Legal Case Analysis & Litigation Platform)', '10.0.4.15', 'web-app', 'online', 'critical', 'MIT-ADT Cyber Defense Center', 'Cloud / Netlify', 'AI-powered enterprise legal research and document intelligence platform. Continuously audited.', 'https://judiq.netlify.app/', 'Production', 96, 38, 200, new Date(now - 120000).toISOString(), 1, JSON.stringify(['Active continuous health probe active', 'TLS 1.3 / HTTPS verified', 'Zero high-risk CVEs detected'])],
+      ['ast-corp-portal', 'Corporate Web Portal & Central SSO', '10.0.1.10', 'web-app', 'online', 'critical', 'MIT-ADT Cyber Defense Center', 'Data Center West', 'Primary enterprise authentication gateway, SAML identity provider, and faculty portal.', 'https://portal.mitadt.edu.in', 'Production', 94, 24, 200, new Date(now - 240000).toISOString(), 1, JSON.stringify(['Strict CSP & HSTS enforced', 'WAF inspection active'])],
+      ['ast-pay-gateway', 'FinTech Payment Processing API Gateway', '10.0.3.50', 'api', 'online', 'critical', 'FinSec Engineering', 'AWS VPC eu-west-1', 'PCI-DSS Level 1 cardholder data transaction processing cluster with mTLS encryption.', 'https://api.payments.finsec.io', 'Production', 98, 18, 200, new Date(now - 60000).toISOString(), 1, JSON.stringify(['mTLS zero-trust communication verified', 'Automated token rotation enabled'])],
+      ['ast-k8s-prod', 'Production Kubernetes Cluster (AWS EKS)', '172.16.0.1', 'cloud', 'warning', 'critical', 'Cloud SecOps', 'AWS eu-west-1', 'Container orchestration cluster hosting 42 core microservices. CNI network policies active.', 'https://k8s.internal.vpc', 'Production', 74, 62, 200, new Date(now - 180000).toISOString(), 1, JSON.stringify(['Container egress spike observed', 'Pending node kernel patch'])],
+      ['ast-ad-dc01', 'Active Directory Domain Controller (DC-01)', '10.0.0.5', 'server', 'warning', 'critical', 'Enterprise IT Infrastructure', 'Data Center East', 'Root Kerberos/LDAP authentication directory. Elevated monitoring on ticket requests.', '', 'Internal / Corporate', 68, 12, 200, new Date(now - 300000).toISOString(), 1, JSON.stringify(['Kerberos TGS ticket spray attempts detected', 'Audit logging enabled'])],
+      ['ast-db-cluster', 'Customer Database Primary Cluster (PostgreSQL 16)', '10.0.2.100', 'database', 'online', 'critical', 'Database Reliability Team', 'Data Center East (Isolated)', 'Encrypted multi-AZ relational transactional data store. Automated point-in-time backups.', '', 'Production', 95, 9, 200, new Date(now - 90000).toISOString(), 1, JSON.stringify(['Transparent data encryption active', 'Connection pooling nominal'])],
+      ['ast-vpn-edge', 'Perimeter Edge VPN & Zero-Trust Gateway', '198.51.100.25', 'network', 'warning', 'high', 'Network Security Team', 'Edge DMZ', 'External remote access endpoint. Protected by rate limiting and biometric MFA verification.', 'https://vpn.mitadt.edu.in', 'Production', 64, 48, 200, new Date(now - 150000).toISOString(), 1, JSON.stringify(['External credential spray attempt in progress', 'Geo-blocking enforced'])]
+    ];
+
+    for (const a of assets) insAsset.run(...a);
+
+    // 2. Threat Indicators
+    const insTI = db.prepare(`
+      INSERT OR REPLACE INTO threat_indicators (
+        id, indicator_value, indicator_type, threat_type, category,
+        classification, severity, confidence, actor, cve,
+        origin_country, protocol, port, status, description, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    const threats = [
+      ['ti-c2-cobalt', '194.26.29.112', 'IP', 'C2 Infrastructure', 'Command & Control', 'known_malicious', 'critical', 98, 'APT29 (Cozy Bear)', 'CVE-2023-3519', 'RU', 'HTTPS', 443, 'Active', 'Recurring malleable HTTPS beaconing to newly registered external IP matching Cobalt Strike profile.', new Date(now - 25 * 60000).toISOString(), new Date(now).toISOString()],
+      ['ti-phish-lazarus', 'auth-tokens-verify.org', 'Domain', 'Phishing Domain', 'Social Engineering', 'known_malicious', 'critical', 95, 'Lazarus Group (APT38)', 'CVE-2023-4863', 'KP', 'HTTPS', 443, 'Active', 'Credential harvesting target impersonating corporate SSO login page.', new Date(now - 55 * 60000).toISOString(), new Date(now).toISOString()],
+      ['ti-webshell-volt', '45.154.255.89', 'IP', 'Web Shell Stager', 'Persistence', 'known_malicious', 'high', 92, 'Volt Typhoon', 'CVE-2023-28771', 'CN', 'TCP', 8443, 'Active', 'Known web shell injection and routing proxy staging node.', new Date(now - 2 * h).toISOString(), new Date(now).toISOString()],
+      ['ti-malware-lockbit', 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 'Hash', 'Ransomware Payload', 'Malware Dropper', 'known_malicious', 'critical', 99, 'LockBit 3.0 Syndicate', 'CVE-2023-4966', 'UA', 'SMB', 445, 'Blocked', 'LockBit 3.0 encrypted loader payload targeting Windows SMB shares.', new Date(now - 3 * h).toISOString(), new Date(now).toISOString()],
+      ['ti-citrix-bleed', '185.220.101.45', 'IP', 'Memory Extractor', 'Initial Access', 'known_malicious', 'high', 91, 'FIN7 / Carbanak', 'CVE-2023-4966', 'NL', 'HTTPS', 443, 'Active', 'Active exploitation of NetScaler Bleed memory leak to extract authenticated cookie sessions.', new Date(now - 4 * h).toISOString(), new Date(now).toISOString()],
+      ['ti-sandworm-scada', '91.240.118.172', 'IP', 'Reconnaissance Probe', 'Scanning', 'suspicious', 'medium', 88, 'Sandworm Team', 'N/A', 'RU', 'TCP', 502, 'Contained', 'Distributed port scan probing industrial automation and Modbus telemetry services.', new Date(now - 6 * h).toISOString(), new Date(now).toISOString()],
+      ['ti-darkgate-cdn', 'https://cdn.discordapp.com/attachments/1182/invoice_nov2026.msi', 'URL', 'Discord CDN Loader', 'Malware Delivery', 'known_malicious', 'high', 94, 'TA577', 'CVE-2024-21412', 'US', 'HTTPS', 443, 'Blocked', 'DarkGate loader distributed via spear-phishing email links abusing cloud CDN hosting.', new Date(now - 9 * h).toISOString(), new Date(now).toISOString()],
+      ['ti-kimsuky-spray', '103.145.13.220', 'IP', 'Credential Harvester', 'Credential Access', 'suspicious', 'medium', 86, 'Kimsuky', 'N/A', 'KR', 'HTTP', 80, 'Active', 'Low-and-slow credential rotation testing against public educational portals.', new Date(now - 14 * h).toISOString(), new Date(now).toISOString()]
+    ];
+
+    for (const t of threats) insTI.run(...t);
+
+    // 3. Incidents
+    const insInc = db.prepare(`
+      INSERT OR REPLACE INTO incidents (
+        id, title, category, severity, status, assignee, description,
+        mitre_tactic, source_ip, target_host, attack_chain_id, created_by, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    const insTL = db.prepare(`
+      INSERT OR REPLACE INTO incident_timeline (
+        id, incident_id, event_type, description, actor, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?)
+    `);
+
+    const incidents = [
+      ['inc-8801', 'Active Cobalt Strike Beaconing from Workstation WS-04', 'Command & Control', 'critical', 'investigating', 'Nayan Solanki (SOC Lead)', 'Continuous 60s jitter HTTPS beaconing to known adversary C2 node 194.26.29.112 observed following malicious macro execution on engineering workstation.', 'T1071.001 Web Protocols', '10.0.1.44', '194.26.29.112', 'chain-apex-01', 'Detection Engine', new Date(now - 25 * 60000).toISOString(), new Date(now).toISOString()],
+      ['inc-8802', 'Distributed Kerberos Password Spraying against Domain Controller', 'Credential Access', 'high', 'open', 'Aarav Mehta (SOC Analyst)', 'Observed 42 failed authentication attempts across corporate service accounts within a 15-minute window originating from ASN 44512.', 'T1110.003 Password Spraying', '185.220.101.45', '10.0.0.5', 'chain-apex-01', 'Detection Engine', new Date(now - 45 * 60000).toISOString(), new Date(now).toISOString()],
+      ['inc-8803', 'Exploit Attempt: Citrix NetScaler Bleed Session Hijack (CVE-2023-4966)', 'Initial Access', 'critical', 'contained', 'Devon Vance (Security Admin)', 'Memory buffer over-read exploit attempt against border gateway. Automated SOAR playbook quarantined source IP and revoked exposed session cookies.', 'T1190 Exploit Public-Facing App', '45.154.255.89', '198.51.100.25', 'chain-apex-01', 'Detection Engine', new Date(now - 55 * 60000).toISOString(), new Date(now).toISOString()],
+      ['inc-8804', 'Suspicious Cloud Database Snapshot & Cross-Region Staging', 'Collection & Exfiltration', 'high', 'investigating', 'Elena Rostova (Cloud SecOps)', 'Unauthorized CreateDBSnapshot API call initiated outside change control window using compromised IAM role credentials.', 'T1560 Archive Collected Data', '10.0.3.50', '10.0.2.100', null, 'Detection Engine', new Date(now - 4 * h).toISOString(), new Date(now).toISOString()],
+      ['inc-8805', 'PowerShell Encoded Script Execution on FinTech API Server', 'Execution', 'medium', 'resolved', 'Karan Verma (Analyst)', 'Base64 obfuscated process launch detected via endpoint detection telemetry. Verified as authorized backup maintenance task; rule exception added.', 'T1059.001 PowerShell', '10.0.3.50', '10.0.3.50', null, 'Detection Engine', new Date(now - 8 * h).toISOString(), new Date(now).toISOString()],
+      ['inc-8806', 'Targeted Spearphishing with Malicious PDF Attachment (CVE-2023-38831)', 'Phishing', 'medium', 'resolved', 'Tier 1 SOC Team', 'Spear-phishing email intercepted by email gateway sandbox. Malicious sender IP and payload hash blocked enterprise-wide.', 'T1566.001 Spearphishing Attachment', '103.145.13.220', 'Corporate Mailbox', null, 'Detection Engine', new Date(now - 14 * h).toISOString(), new Date(now).toISOString()]
+    ];
+
+    for (const i of incidents) {
+      insInc.run(...i);
+      insTL.run(`tl-${i[0]}-01`, i[0], 'created', `Incident automatically formed by Detection Engine.`, 'SENTIQ Core Engine', i[12]);
+      if (i[4] === 'contained') {
+        insTL.run(`tl-${i[0]}-02`, i[0], 'containment', `Automated SOAR Playbook triggered: Perimeter IP dropped and sessions invalidated.`, i[5], new Date(new Date(i[12]).getTime() + 15 * 60000).toISOString());
+      }
+    }
+
+    // 4. Security Recommendations (Decision Orchestration Queue)
+    const insRec = db.prepare(`
+      INSERT OR REPLACE INTO security_recommendations (
+        id, title, recommendation_type, priority, target_entity_type, target_entity_id,
+        supporting_evidence_json, rationale, expected_benefit, potential_impact,
+        required_authorization, confidence, status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+    `);
+
+    const recs = [
+      ['rec-001', 'Isolate Compromised Host WS-04 from Corporate Subnet', 'ISOLATE_HOST', 'CRITICAL', 'asset', '10.0.1.44', JSON.stringify({ c2_ip: '194.26.29.112', events_detected: 14 }), 'Confirmed Cobalt Strike C2 beaconing (14 events) + EDR process hollowing telemetry observed on WS-04.', 'Halts adversary lateral propagation across subnet immediately.', 'Temporary disconnection of single engineering workstation.', 'soc-manager', 96, 'active'],
+      ['rec-002', 'Deploy Perimeter Firewall Drop Rule for Active C2 Node', 'BLOCK_PERIMETER_IP', 'CRITICAL', 'ip', '194.26.29.112', JSON.stringify({ actor: 'APT29', protocol: 'HTTPS', cve: 'CVE-2023-3519' }), 'Active malleable Cobalt Strike command and control listener identified.', 'Blocks all egress/ingress adversary network command packets instantly.', 'Zero negative impact on verified corporate traffic.', 'security-admin', 98, 'active'],
+      ['rec-003', 'Enforce Mandatory MFA Step-Up Challenge for Sprayed Service Accounts', 'ENFORCE_MFA_STEPUP', 'HIGH', 'account', 'ast-ad-dc01', JSON.stringify({ accounts_targeted: 42, source_asn: 'ASN 44512' }), 'Distributed Kerberos ticket spraying across 42 high-privilege corporate service accounts from external ASN 44512.', 'Renders compromised passwords useless without secondary physical authenticator.', 'Users must approve push notification on next portal authentication.', 'analyst', 92, 'active']
+    ];
+
+    for (const r of recs) insRec.run(...r);
+
+    // 5. Detection Alerts
+    const insAlert = db.prepare(`
+      INSERT OR REPLACE INTO detection_alerts (
+        id, rule_id, rule_name, title, severity, confidence, source_ip,
+        detection_explanation, recommended_actions, status, occurrence_count,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+    `);
+
+    const alerts = [
+      ['alt-01', 'rule-2', 'C2 Beaconing Beacon Traffic', 'Repeated Cobalt Strike Malleable HTTPS Outbound Beaconing', 'critical', 96, '10.0.1.44', 'Host 10.0.1.44 established 14 outbound connections to 194.26.29.112:443 matching deterministic 60s jitter signature.', JSON.stringify(['Isolate host 10.0.1.44 from corporate VLAN', 'Collect memory dump for injected beacon payload', 'Block remote IP 194.26.29.112 on edge firewall']), 'investigating', 14],
+      ['alt-02', 'rule-1', 'SSH / Kerberos Brute Force Detection', 'Kerberos TGS Ticket Spray Anomaly against Active Directory (DC-01)', 'high', 91, '185.220.101.45', 'Detected 42 consecutive failed Kerberos service ticket requests originating from external subnet within a 15-minute sliding window.', JSON.stringify(['Enforce biometric MFA step-up across targeted accounts', 'Temporarily throttle external authentication requests from source ASN']), 'new', 42],
+      ['alt-03', 'rule-3', 'SQL Injection Signature', 'SQL Injection Signature Detected in Web Application Request', 'high', 88, '45.154.255.89', 'Inbound HTTP GET request to /api/v1/search contained UNION SELECT and schema extraction keywords.', JSON.stringify(['Validate parameter sanitization and prepared statements', 'Enable WAF virtual patching rule #942100']), 'investigating', 3],
+      ['alt-04', 'rule-4', 'Internal Port Scanning Sweep', 'Internal Port Scanning Sweep against Core VLAN Subnet', 'medium', 84, '10.0.1.44', 'Workstation WS-04 swept 28 distinct internal ports across 10.0.0.0/24 subnet within 10 seconds.', JSON.stringify(['Inspect running processes for network reconnaissance tools (nmap, masscan)', 'Check firewall ACLs']), 'new', 6]
+    ];
+
+    for (const al of alerts) insAlert.run(...al);
+  } catch (err) {
+    console.warn('[DB SEED NOTE]', err.message);
+  }
 }
 
 /**

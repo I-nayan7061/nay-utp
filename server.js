@@ -1574,10 +1574,10 @@ const server = http.createServer(async (req, res) => {
         return sendJSON(res, 200, { message: 'Asset deleted.' });
       }
 
-      /* ── CISO: Connect Monitored Application / Website ── */
+      /* ── CISO / SOC: Connect Monitored Application / Website ── */
       if (pathname === '/api/systems/connect' && req.method === 'POST') {
-        if (!['ciso', 'security-admin', 'soc-manager'].includes(authUser.role)) {
-          return sendJSON(res, 403, { error: 'Access Denied: Only CISO, SOC Manager, or Security Admin can connect monitored systems.' });
+        if (!['ciso', 'security-admin', 'soc-manager', 'analyst', 'admin', 'user'].includes(authUser.role)) {
+          return sendJSON(res, 403, { error: 'Access Denied: You must be an authorized SOC user to connect monitored systems.' });
         }
         const body = await readBody(req);
         if (!body.name || !body.name.trim()) return sendJSON(res, 400, { error: 'Application / system name is required.' });

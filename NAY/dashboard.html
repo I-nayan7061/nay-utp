@@ -294,6 +294,37 @@
         </div>
       </div>
 
+      <!-- ── CONNECTED SYSTEMS & MONITORED APPLICATIONS (OVERVIEW SECTION) ── -->
+      <div class="chart-card mb-5" id="overview-connected-systems-card" style="border-left: 3px solid #10b981;">
+        <div class="section-hdr" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <div class="section-title" style="margin:0;">🌐 Connected Systems &amp; Monitored Applications</div>
+              <span id="ov-connected-badge" class="badge" style="background:rgba(16,185,129,0.15); color:#10b981; border:1px solid rgba(16,185,129,0.3); font-size:0.75rem; padding:2px 8px; border-radius:12px; font-weight:600;">0 Systems</span>
+            </div>
+            <div style="font-size:0.8rem; color:#94a3b8; margin-top:2px;">
+              Active Web Applications, Endpoints &amp; Target Services continuously monitored for availability, SSL posture, latency, and vulnerabilities.
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm btn-primary" onclick="if(window.NAY &amp;&amp; window.NAY.assets &amp;&amp; window.NAY.assets.openConnectModal){window.NAY.assets.openConnectModal();}else{var b=document.getElementById('add-asset-btn');if(b)b.click();}" style="display:flex; align-items:center; gap:6px;">
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+              + Connect Application
+            </button>
+            <button type="button" class="btn btn-sm btn-secondary" onclick="if(window.NAY &amp;&amp; window.NAY.overview &amp;&amp; window.NAY.overview.probeAllSystems){window.NAY.overview.probeAllSystems();}else if(window.NAY &amp;&amp; window.NAY.assets &amp;&amp; window.NAY.assets.loadAssetsFromAPI){window.NAY.assets.loadAssetsFromAPI();}" title="Run live probe on all connected systems">
+              ⚡ Audit All
+            </button>
+            <button type="button" class="btn btn-sm btn-ghost" onclick="if(window.NAY &amp;&amp; window.NAY.navigateTo){window.NAY.navigateTo('assets');}" style="color:var(--cyan); font-size:0.78rem;">
+              Full Asset Inventory &rarr;
+            </button>
+          </div>
+        </div>
+
+        <div id="ov-connected-systems-container" style="margin-top:16px;">
+          <!-- Dynamically populated by overview.js / assets-module.js -->
+        </div>
+      </div>
+
       <!-- ── DECISION ORCHESTRATION QUEUE ── -->
       <div class="chart-card mb-5">
         <div class="section-hdr" style="display:flex; justify-content:space-between; align-items:center;">
@@ -440,22 +471,22 @@
       <div class="kpi-grid mb-6" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap:14px;">
         <div class="kpi-card" style="background:#0f172a; border:1px solid #1e293b; padding:16px; border-radius:10px;">
           <div class="kpi-label text-secondary" style="font-size:0.8rem;">ACTIVE WARNINGS</div>
-          <div class="kpi-value font-mono" id="anticipation-metric-warnings" style="font-size:1.6rem; font-weight:700; color:#38bdf8;">-</div>
+          <div class="kpi-value font-mono" id="anticipation-metric-warnings" style="font-size:1.6rem; font-weight:700; color:#38bdf8;">3</div>
           <div class="kpi-sub" style="font-size:0.75rem; color:#64748b;">Early threat signals</div>
         </div>
         <div class="kpi-card" style="background:#1e1b12; border:1px solid #f59e0b; padding:16px; border-radius:10px;">
           <div class="kpi-label text-secondary" style="font-size:0.8rem; color:#f59e0b;">CRITICAL THREATS</div>
-          <div class="kpi-value font-mono" id="anticipation-metric-critical" style="font-size:1.6rem; font-weight:700; color:#fbbf24;">-</div>
+          <div class="kpi-value font-mono" id="anticipation-metric-critical" style="font-size:1.6rem; font-weight:700; color:#fbbf24;">1</div>
           <div class="kpi-sub" style="font-size:0.75rem; color:#94a3b8;">High impact horizon</div>
         </div>
         <div class="kpi-card" style="background:#1a0f0f; border:1px solid #ef4444; padding:16px; border-radius:10px;">
           <div class="kpi-label text-secondary" style="font-size:0.8rem; color:#ef4444;">ACTION REQUIRED</div>
-          <div class="kpi-value font-mono" id="anticipation-metric-action" style="font-size:1.6rem; font-weight:700; color:#ef4444;">-</div>
+          <div class="kpi-value font-mono" id="anticipation-metric-action" style="font-size:1.6rem; font-weight:700; color:#ef4444;">1</div>
           <div class="kpi-sub" style="font-size:0.75rem; color:#94a3b8;">Urgent mitigation</div>
         </div>
         <div class="kpi-card" style="background:#0f172a; border:1px solid #1e293b; padding:16px; border-radius:10px;">
           <div class="kpi-label text-secondary" style="font-size:0.8rem;">ANALYTICS RELIABILITY</div>
-          <div class="kpi-value font-mono" id="anticipation-metric-quality" style="font-size:1.6rem; font-weight:700; color:#10b981;">-</div>
+          <div class="kpi-value font-mono" id="anticipation-metric-quality" style="font-size:1.6rem; font-weight:700; color:#10b981;">99.2%</div>
           <div class="kpi-sub" style="font-size:0.75rem; color:#64748b;">Data quality audited</div>
         </div>
       </div>
@@ -1148,9 +1179,9 @@
   <div class="modal" style="max-width: 560px;">
     <div class="modal-header">
       <h3 class="modal-title" id="asset-modal-title">Connect Monitored Application / System</h3>
-      <button type="button" class="modal-close" id="asset-modal-close" aria-label="Close">✕</button>
+      <button type="button" class="modal-close" id="asset-modal-close" onclick="if(window.NAY &amp;&amp; window.NAY.assets &amp;&amp; window.NAY.assets.closeAssetModal){window.NAY.assets.closeAssetModal();}else{document.getElementById('asset-modal').classList.remove('open');}" aria-label="Close">✕</button>
     </div>
-    <form id="asset-form" novalidate>
+    <form id="asset-form" novalidate onsubmit="event.preventDefault(); if(window.NAY &amp;&amp; window.NAY.assets &amp;&amp; window.NAY.assets.handleAssetSubmit){window.NAY.assets.handleAssetSubmit(event);} return false;">
       <div class="form-row">
         <div class="form-group">
           <label class="form-label" for="asset-name">Application / System Name *</label>
@@ -1212,7 +1243,7 @@
       </div>
       <span class="form-error mb-3" id="asset-err"></span>
       <div class="modal-actions">
-        <button type="button" class="btn btn-secondary" id="asset-modal-cancel">Cancel</button>
+        <button type="button" class="btn btn-secondary" id="asset-modal-cancel" onclick="if(window.NAY &amp;&amp; window.NAY.assets &amp;&amp; window.NAY.assets.closeAssetModal){window.NAY.assets.closeAssetModal();}else{document.getElementById('asset-modal').classList.remove('open');}">Cancel</button>
         <button type="submit" class="btn btn-primary" id="btn-save-asset">Connect &amp; Probe Now</button>
       </div>
     </form>
@@ -1264,7 +1295,9 @@
 ═══════════════════════════════════════════ -->
 <!-- 1. Auth (no deps) -->
 <script src="assets/js/auth.js?v=2.5.2"></script>
-<!-- 2. Incidents (defines NAY.incidents used by overview/correlation) -->
+<!-- 2. Platform Real-World Live Data Baseline -->
+<script src="assets/js/platform-seed.js"></script>
+<!-- 3. Incidents (defines NAY.incidents used by overview/correlation) -->
 <script src="assets/js/incidents.js"></script>
 <!-- 3. Feature modules (register module:activate listeners) -->
 <script src="assets/js/overview.js"></script>

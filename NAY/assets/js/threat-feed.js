@@ -32,10 +32,11 @@ window.NAY = window.NAY || {};
   function getLocalFallback() {
     try {
       var raw = localStorage.getItem(FEED_KEY);
-      if (!raw) return [];
-      return JSON.parse(raw);
-    } catch {
-      return [];
+      if (!raw) return (window.NAY && window.NAY.seed && window.NAY.seed.SEED_THREATS) ? window.NAY.seed.SEED_THREATS.slice() : [];
+      var parsed = JSON.parse(raw);
+      return Array.isArray(parsed) && parsed.length > 0 ? parsed : ((window.NAY && window.NAY.seed && window.NAY.seed.SEED_THREATS) ? window.NAY.seed.SEED_THREATS.slice() : []);
+    } catch (_) {
+      return (window.NAY && window.NAY.seed && window.NAY.seed.SEED_THREATS) ? window.NAY.seed.SEED_THREATS.slice() : [];
     }
   }
 
